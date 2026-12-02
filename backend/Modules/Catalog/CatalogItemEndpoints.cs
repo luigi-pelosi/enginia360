@@ -14,7 +14,7 @@ namespace Enginia360.Modules.Catalog;
 
 public static class CatalogItemEndpoints
 {
-    private static readonly string[] MainFields=["code","name","description","item_type_id","category_id","base_uom_id","brand_id"];
+    private static readonly string[] MainFields=["code","name","description","item_type_id","category_id","base_uom_id","brand_id",CommercialCode.Category,CommercialCode.Family];
     private static readonly string[] IdentifierFields=["identifier_type","value","uom_id","is_primary"];
     private static readonly string[] UnitFields=["uom_id","conversion_numerator","conversion_denominator","is_active"];
     private static readonly string[] PhysicalFields=["net_weight","gross_weight","weight_uom_id","length","width","height","dimension_uom_id"];
@@ -37,6 +37,7 @@ public static class CatalogItemEndpoints
         }
         app.MapPut("/api/catalog/items/{id:guid}/physical-data",(HttpContext ctx,AppDb db,Guid id,JsonElement body)=>Mutation(()=>Physical(ctx,db,id,body)));
         app.MapPost("/api/catalog/items/{id:guid}/convert",Convert);
+
     }
 
     private static async Task<IResult> Mutation(Func<Task<IResult>> action)
@@ -53,6 +54,7 @@ public static class CatalogItemEndpoints
         }
         catch(PostgresException e) when(e.SqlState=="23503" && e.ConstraintName=="catalog_company_default_unit") {throw new ApiException(409,"company_default_unit_in_use");}
         catch(PostgresException e) when(e.SqlState=="23503") {throw new ApiException(400,"invalid_catalog_reference");}
+
         catch(PostgresException e) when(e.SqlState=="23514") {throw Constraint(e.MessageText);}
     }
     private static ApiException Constraint(string message)=>message switch {
@@ -135,6 +137,8 @@ public static class CatalogItemEndpoints
         Require(search.Length<=200 && !search.Any(char.IsControl),400,"invalid_search");
         var status=ctx.Request.Query["status"].ToString();var kind=ctx.Request.Query["kind"].ToString();
         Require(status is "" or "ACTIVE" or "SUSPENDED" or "ARCHIVED",400,"invalid_item_status");
+        var excludeArchived=ctx.Request.Query["excludeArchived"].ToString();
+        Require(excludeArchived is "" or "true" or "false",400,"invalid_query","excludeArchived");
         Require(kind is "" or "GOOD" or "INTANGIBLE" or "SERVICE" or "CHARGE",400,"invalid_item_kind");
         var typeText=ctx.Request.Query["itemTypeId"].ToString();
         Guid? itemTypeId=null;
@@ -144,9 +148,10 @@ public static class CatalogItemEndpoints
             itemTypeId=Guid.ParseExact(typeText,"D");
         }
         const string where=" WHERE i.tenant_id=@t AND (@status='' OR i.status=@status) AND (@kind='' OR t.kind=@kind) AND (CAST(@itemTypeId AS uuid) IS NULL OR i.item_type_id=@itemTypeId) AND (@search='' OR strpos(lower(i.name),lower(@search))>0 OR strpos(lower(i.code),lower(@search))>0 OR EXISTS(SELECT 1 FROM masterdata.catalog_item_identifier x WHERE x.tenant_id=i.tenant_id AND x.item_id=i.id AND (strpos(lower(x.value),lower(@search))>0 OR strpos(lower(x.normalized_value),lower(@search))>0)))";
-        var parameters=new (string Name,object? Value)[]{("t",tenant),("status",status),("kind",kind),("itemTypeId",itemTypeId),("search",search),("limit",size),("offset",(page-1)*size)};
-        var total=System.Convert.ToInt64(await db.Scalar("SELECT count(*) FROM ("+RootSelect+where+") q",parameters),CultureInfo.InvariantCulture);
-        var items=await Rows(db,RootSelect+where+" ORDER BY lower(i.name),i.id LIMIT @limit OFFSET @offset",parameters);
+        var filteredWhere=where+" AND (NOT @excludeArchived OR i.status<>'ARCHIVED')";
+        var parameters=new (string Name,object? Value)[]{("t",tenant),("status",status),("kind",kind),("itemTypeId",itemTypeId),("search",search),("excludeArchived",excludeArchived=="true"),("limit",size),("offset",(page-1)*size)};
+        var total=System.Convert.ToInt64(await db.Scalar("SELECT count(*) FROM ("+RootSelect+filteredWhere+") q",parameters),CultureInfo.InvariantCulture);
+        var items=await Rows(db,RootSelect+filteredWhere+" ORDER BY lower(i.name),i.id LIMIT @limit OFFSET @offset",parameters);
         return Results.Ok(new {items,total,page,pageSize=size});
     }
     private static async Task<IResult> Options(HttpContext ctx,AppDb db)
@@ -225,8 +230,12 @@ public static class CatalogItemEndpoints
     private static Dictionary<string,object?> MainValues(Dictionary<string,JsonElement> values,Dictionary<string,object?>? before)=>new() {
         ["name"]=Text(values,"name",before,200,true),["description"]=Text(values,"description",before,2000),
         ["item_type_id"]=Reference(values,"item_type_id",before,true),["category_id"]=Reference(values,"category_id",before,true),
-        ["base_uom_id"]=Reference(values,"base_uom_id",before,true),["brand_id"]=Reference(values,"brand_id",before)
+        ["base_uom_id"]=Reference(values,"base_uom_id",before,true),["brand_id"]=Reference(values,"brand_id",before),
+        [CommercialCode.Category]=CodeValue(values,before,CommercialCode.Category),
+        [CommercialCode.Family]=CodeValue(values,before,CommercialCode.Family)
     };
+    private static string? CodeValue(Dictionary<string,JsonElement> values,Dictionary<string,object?>? before,string field) =>
+        values.TryGetValue(field,out var value) ? CommercialCode.Parse(value,field) : before?.GetValueOrDefault(field) as string;
     private static async Task<IResult> Save(HttpContext ctx,AppDb db,Guid? id,JsonElement body)
     {
         var tenant=await Gate(ctx,db,id.HasValue?"catalog-items.update":"catalog-items.create");
@@ -246,6 +255,7 @@ public static class CatalogItemEndpoints
             await Gate(ctx,db,permission);
         }
         var data=MainValues(values,before);var record=id??Guid.NewGuid();
+        CommercialCode.RequireBrand((Guid?)data["brand_id"],(string?)data[CommercialCode.Category],(string?)data[CommercialCode.Family]);
         var type=(Guid)data["item_type_id"]!;
         var kind=await db.Scalar("SELECT kind FROM masterdata.catalog_item_type WHERE tenant_id=@t AND id=@type",("t",tenant),("type",type)) as string;
         Require(kind!=null,400,"invalid_item_type","item_type_id");

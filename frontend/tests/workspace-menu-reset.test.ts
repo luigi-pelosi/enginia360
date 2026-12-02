@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import ts from 'typescript';
+import {clearCompanyTaxDrafts} from '../lib/company-tax.ts';
 import * as model from '../lib/model.ts';
+import {pricingKey, resetPricing} from '../lib/pricing.ts';
+import {resetPricingItems} from '../lib/pricing-items.ts';
 
 function harness(active: string) {
   const source = readFileSync(new URL('../components/workspace.tsx', import.meta.url), 'utf8');
@@ -19,12 +22,14 @@ function harness(active: string) {
   assert.ok(navigation, 'navigate exists');
   assert.ok(visibility, 'shared route guard exists');
   const code = ts.transpileModule(`${visibility.getText(file)}\n${navigation.getText(file)}\nmodule.exports = navigate;`, {compilerOptions: {target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS}}).outputText;
-  const state: Record<string, unknown> = {active, editor: 'open', deleting: 'open', profileOpen: true, resetUser: 'open', search: 'abc', query: 'abc', page: 3, notice: 'notice', error: 'error', partnerWorkspaceVersion: 0, workspaceVersion: 0};
+  const state: Record<string, unknown> = {active, editor: 'open', deleting: 'open', profileOpen: true, resetUser: 'open', search: 'abc', query: 'abc', page: 3, listStatus: 'INACTIVE', notice: 'notice', error: 'error', partnerWorkspaceVersion: 0, workspaceVersion: 0};
   const history: string[] = [], recoveries: string[] = [];
-  const context: Record<string, unknown> = {...model, module: {exports: null}, active, editor: {resource: {key: active}}, clearRecordRecovery: () => {}, clearProfileRecovery: () => {}, session: {id: 'user',isSuperAdmin:false,tenantId:'tenant',permissions:['companies.read','business-partner-numbering.read']}, tenant: 'tenant', window: {location: {pathname: '/'}, history: {pushState: (_a: unknown, _b: unknown, url: string) => history.push(url)}}, resetBusinessPartnerRecovery: () => recoveries.push('reset'), resetBusinessPartnerNumberingRecovery: () => recoveries.push('numbering')};
+  const saved = new Map<string, string>();
+  const storage = {get length() {return saved.size;}, key: (i: number) => [...saved.keys()][i] ?? null, getItem: (key: string) => saved.get(key) ?? null, removeItem: (key: string) => {saved.delete(key);}};
+  const context: Record<string, unknown> = {...model, clearCompanyTaxDrafts, sessionStorage: storage, pricingKey, resetPricing: (key: string) => resetPricing(key, storage), resetPricingItems: (key: string) => resetPricingItems(key, storage as Storage), module: {exports: null}, active, editor: {resource: {key: active}}, clearRecordRecovery: () => {}, clearProfileRecovery: () => {}, session: {id: 'user',isSuperAdmin:false,tenantId:'tenant',permissions:['companies.read','business-partner-numbering.read','pricing.determination.simulate']}, tenant: 'tenant', window: {location: {pathname: '/'}, history: {pushState: (_a: unknown, _b: unknown, url: string) => history.push(url)}}, resetBusinessPartnerRecovery: () => recoveries.push('reset'), resetBusinessPartnerNumberingRecovery: () => recoveries.push('numbering')};
   for (const key of Object.keys(state)) context[`set${key[0].toUpperCase()}${key.slice(1)}`] = (value: unknown) => {state[key] = typeof value === 'function' ? value(state[key]) : value;};
   runInNewContext(code, context);
-  return {navigate: (context.module as {exports: (key: string) => void}).exports, state, history, recoveries};
+  return {navigate: (context.module as {exports: (key: string) => void}).exports, state, history, recoveries, saved};
 }
 
 test('menu navigation closes workspace dialogs and clears filters even on the current view', () => {
@@ -37,6 +42,7 @@ test('menu navigation closes workspace dialogs and clears filters even on the cu
   assert.equal(h.state.search, '');
   assert.equal(h.state.query, '');
   assert.equal(h.state.page, 1);
+  assert.equal(h.state.listStatus, 'ACTIVE');
   assert.equal(h.state.error, '');
   assert.deepEqual(h.history, []);
 });
@@ -49,4 +55,17 @@ test('reselecting numbering remounts its local editor state', () => {
   assert.deepEqual(h.recoveries,['numbering']);
   const source = readFileSync(new URL('../components/workspace.tsx', import.meta.url), 'utf8');
   assert.match(source, /<BusinessPartnerNumbering key=\{`\$\{tenant\}:\$\{workspaceVersion\}`} /);
+});
+
+test('menu re-entry clears only the current user and tenant simulator draft', () => {
+  for (const route of ['pricing', 'pricing-simulator']) {
+    const h = harness('pricing-simulator');
+    const own = pricingKey('user', 'tenant', 'pricing-simulator');
+    const others = [pricingKey('other', 'tenant', 'pricing-simulator'), pricingKey('user', 'other', 'pricing-simulator')];
+    for (const key of [own, ...others]) h.saved.set(key, '{"quantity":"7"}');
+    h.navigate(route);
+    assert.equal(h.state.active, route);
+    assert.equal(h.state.workspaceVersion, 1);
+    assert.deepEqual([...h.saved.keys()], others);
+  }
 });

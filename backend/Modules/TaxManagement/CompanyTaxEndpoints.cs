@@ -18,8 +18,13 @@ public static class CompanyTaxEndpoints
         });
         app.MapGet("/api/tax/companies/{companyId:guid}/configurations",async(HttpContext ctx,AppDb db,Guid companyId)=>{
             var tenant=await Gate(ctx,db,companyId,"read");await CompanyTaxApplication.Lock(db,tenant,false);
-            var ids=await Rows(db,"SELECT id FROM taxmanagement.company_tax_configurations WHERE tenant_id=@t AND company_id=@c ORDER BY tax_type_id,id",("t",tenant),("c",companyId));
-            var items=new List<Dictionary<string,object?>>();foreach(var id in ids)items.Add(await CompanyTaxApplication.Read(db,tenant,(Guid)id["id"]!));return Results.Ok(new {items});
+            var status=ctx.Request.Query["status"].ToString();
+            Require(status is "" or "ACTIVE" or "DRAFT" or "SUSPENDED","invalid_field",field:"status");
+            const string filter=" WHERE tenant_id=@t AND company_id=@c";
+            var ids=await Rows(db,"SELECT id,tax_type_id FROM taxmanagement.company_tax_configurations"+filter+" AND (@status='' OR status=@status) ORDER BY tax_type_id,id",("t",tenant),("c",companyId),("status",status));
+            var configured=status.Length==0?ids:await Rows(db,"SELECT tax_type_id FROM taxmanagement.company_tax_configurations"+filter+" ORDER BY tax_type_id",("t",tenant),("c",companyId));
+            var items=new List<Dictionary<string,object?>>();foreach(var id in ids)items.Add(await CompanyTaxApplication.Read(db,tenant,(Guid)id["id"]!));
+            return Results.Ok(new {items,configuredTaxTypeIds=configured.Select(row=>(Guid)row["tax_type_id"]!)});
         });
         app.MapPost("/api/tax/companies/{companyId:guid}/configurations",async(HttpContext ctx,AppDb db,Guid companyId,JsonElement body)=>{
             var tenant=await Gate(ctx,db,companyId,"create");return Results.Json(await CompanyTaxApplication.Create(ctx,db,tenant,companyId,CompanyTaxInput.Create(body)),statusCode:201);

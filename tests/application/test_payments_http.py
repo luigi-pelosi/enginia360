@@ -202,7 +202,15 @@ class PaymentsHttp(unittest.TestCase):
         actor=Client(); self.assertEqual(actor.login({'username':username,'password':initial},self.tenant_code)[0],200)
         self.assertEqual(actor.request('/api/auth/password','PUT',{'currentPassword':initial,'newPassword':uuid.uuid4().hex+'-Changed!'})[0],204)
         actor.token=None
-        self.assertEqual(actor.request('/api/data/currencies'+self.suffix)[0],200)
+        self.assertEqual(actor.request('/api/data/currencies'+self.suffix)[0],403)
+        permissions=[]
+        for page in range(1,10):
+            data=self.client.request('/api/data/permissions'+self.suffix+f'&page={page}&pageSize=100')[1]
+            permissions.extend(data['items'])
+            if len(permissions)==data['total']: break
+        self.assertEqual(len(permissions),data['total'])
+        currency_permission=next(row['id'] for row in permissions if row['code']=='currencies.read')
+        self.assertEqual(self.client.request('/api/links/role-permissions/'+role['id']+self.suffix,'PUT',{'ids':[permission,currency_permission]})[0],204)
         currencies='/api/data/currencies'
         status,created=self.client.request(currencies,'POST',{'name':'Authorization fixture','code':'ZZZ','numeric_code':'998','minor_units':4,'is_enabled':True})
         self.assertEqual(status,201,created)

@@ -8,14 +8,14 @@ export type TaxNature = {id:string;country_id:string;code:string;name?:string;de
 export type TaxVersion = {id?:string;rate:string;treatment:TaxTreatment;tax_nature_code_id:string|null;tax_nature_code?:string|null;legal_reference:string|null;valid_from:string;valid_to:string|null;created_at?:string;created_by?:string|null};
 export type TaxCode = {id:string;tenant_id:string;tax_type_id:string;country_id:string;code:string;name:string;description:string|null;is_active:boolean;version:number;created_at:string;updated_at:string;versions?:TaxVersion[];tax_type_code?:string;country_code?:string;country_iso_code?:string;rate?:string|null;treatment?:TaxTreatment|null;tax_nature_code?:string|null};
 export type TaxEditor = {id:string|null;expectedVersion:number;original:TaxCode|null;values:{name:string;code:string;description:string;tax_type_id:string;country_id:string};versions:TaxVersion[];readonly:boolean};
-export type TaxState = {section:TaxSection;search:string;page:number;date:string;country:string;filtersExpanded:boolean;tab:'general'|'versions'|'audit';editor:TaxEditor|null;versionDraft:TaxVersion|null;versionIndex:number|null;installDate:string|null;transition:TaxCode|null};
+export type TaxState = {section:TaxSection;search:string;page:number;date:string;country:string;status:string;filtersExpanded:boolean;tab:'general'|'versions'|'audit';editor:TaxEditor|null;versionDraft:TaxVersion|null;versionIndex:number|null;installDate:string|null;transition:TaxCode|null};
 export type TaxPending = {path:string;method:string;body:unknown;recordId:string|null;action:string};
 export const blankTaxVersion = ():TaxVersion => ({rate:'22',treatment:'TAXABLE',tax_nature_code_id:null,legal_reference:null,valid_from:'',valid_to:null});
 export const taxDefaults = (now=new Date()):TaxState => ({
   section:'tax-codes',search:'',page:1,
   // The filter is a local calendar day, not an instant converted to UTC.
   date:`${String(now.getFullYear()).padStart(4,'0')}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`,
-  country:'',filtersExpanded:false,tab:'general',editor:null,versionDraft:null,
+  country:'',status:'',filtersExpanded:false,tab:'general',editor:null,versionDraft:null,
   versionIndex:null,installDate:null,transition:null,
 });
 export function taxKey(user:string,tenant:string) {return `tax-management:${encodeURIComponent(user)}:${encodeURIComponent(tenant)}`;}
@@ -71,10 +71,15 @@ export function readTaxState(storage:Pick<Storage,'getItem'>,key:string):TaxStat
     const saved=JSON.parse(storage.getItem(key)||'null');
     if(!saved || typeof saved!=='object')return defaults;
     const editor=saved.editor;
+    if(['','true','false'].includes(saved.status))defaults.status=saved.status;
     return {...defaults,section:taxSections.includes(saved.section)?saved.section:defaults.section,search:typeof saved.search==='string'?saved.search:'',page:Number.isSafeInteger(saved.page)&&saved.page>0?saved.page:1,date:saved.date==='' || taxDateValid(saved.date)?saved.date:defaults.date,country:typeof saved.country==='string'?saved.country:'',filtersExpanded:saved.filtersExpanded===true,tab:['general','versions','audit'].includes(saved.tab)?saved.tab:'general',editor:editor && typeof editor.values?.name==='string' && typeof editor.values?.code==='string' && typeof editor.values?.country_id==='string' && typeof editor.values?.tax_type_id==='string' && Array.isArray(editor.versions) && Number.isSafeInteger(editor.expectedVersion) && (editor.id===null || typeof editor.id==='string' && editor.expectedVersion>0 && editor.original?.id===editor.id) ? editor:null,versionDraft:saved.versionDraft && typeof saved.versionDraft.rate==='string'?saved.versionDraft:null,versionIndex:Number.isSafeInteger(saved.versionIndex)?saved.versionIndex:null,installDate:typeof saved.installDate==='string'?saved.installDate:null,transition:saved.transition && typeof saved.transition.id==='string' && Number.isSafeInteger(saved.transition.version)?saved.transition:null};
   }catch{return defaults;}
 }
-export function resetTaxState(storage:Pick<Storage,'removeItem'|'getItem'>,key:string) {
+export function resetTaxState(storage:Pick<Storage,'removeItem'|'getItem'>&Partial<Pick<Storage,'setItem'>>,key:string) {
   // Il marker e la bozza di un comando incerto devono restare disponibili per la verifica.
   if(!storage.getItem(key+':pending')&&!storage.getItem(key+':classifications:item:pending')&&!storage.getItem(key+':classifications:partner:pending'))storage.removeItem(key);
+  else resetPendingTaxStatus(storage,key,'');
+}
+export function resetPendingTaxStatus(storage:Pick<Storage,'getItem'>&Partial<Pick<Storage,'setItem'>>,key:string,status:string){
+  try {const saved=JSON.parse(storage.getItem(key)||'null');if(typeof saved?.status==='string'&&saved.status!==status)storage.setItem?.(key,JSON.stringify({...saved,status,page:1}));}catch{/* Preserve unreadable recovery. */}
 }

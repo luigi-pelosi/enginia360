@@ -28,9 +28,16 @@ TABLES = (
     "item_tax_classifications", "partner_tax_classifications", "item_tax_profiles", "partner_tax_profiles",
     "tax_regimes", "company_tax_configurations", "company_tax_registrations", "company_tax_regime_profiles",
     "tax_rules", "tax_rule_versions", "tax_rule_conditions",
+    "price_lists", "company_pricing_settings", "price_list_items", "price_list_item_versions",
+    "price_list_item_tiers", "price_list_item_audit_events",
+    "pricing_policies", "pricing_condition_groups", "pricing_conditions", "pricing_condition_versions",
+    "pricing_condition_criteria", "pricing_policy_audit_events",
+    "price_list_assignments", "pricing_policy_assignments", "pricing_assignment_audit_events",
 )
 
 def table_schema(name):
+    if name in ('price_lists', 'company_pricing_settings', 'price_list_items', 'price_list_assignments') or name.startswith(('price_list_item_', 'pricing_')):
+        return 'pricing'
     if name.startswith(('tax_', 'company_tax_')) or name in ('item_tax_classifications', 'partner_tax_classifications', 'item_tax_profiles', 'partner_tax_profiles'):
         return 'taxmanagement'
     return 'masterdata' if name.startswith(('business_partner', 'company_business_partner', 'catalog_', 'payment_')) or name in ('company_payment_settings', 'fatturapa_payment_codes') else 'foundation'

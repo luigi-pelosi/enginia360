@@ -16,7 +16,7 @@ import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from '@/c
 import {Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter} from '@/components/ui/dialog';
 import {api, ApiError} from '@/lib/api';
 import {can, type Session, type Row} from '@/lib/model';
-import {catalogKinds, catalogKey, catalogDefaults, readCatalog, storeCatalog, resetCatalog, categoryParents, categoryPath, catalogValues, catalogInitial, catalogUncertain, type CatalogResource, type CatalogState, type CatalogEditor, type CatalogPending} from '@/lib/catalog';
+import {catalogKinds, catalogKey, catalogDefaults, catalogActiveStatus, catalogActiveStatuses, readCatalog, storeCatalog, resetCatalog, categoryParents, categoryPath, catalogValues, catalogInitial, catalogUncertain, type CatalogResource, type CatalogState, type CatalogEditor, type CatalogPending} from '@/lib/catalog';
 
 type Page = {items: Row[]; total: number; page: number; pageSize: number};
 type Conversion = {quantity: string; unroundedQuantity: string; rounded: boolean; decimalPlaces: number};
@@ -32,10 +32,12 @@ function restored(key: string, resource: CatalogResource): CatalogState {
   if(typeof sessionStorage==='undefined') return {...catalogDefaults};
   const saved=readCatalog<Partial<CatalogState>>(sessionStorage,key);
   const legacy=resource==='catalog-numbering' && saved?.kindFilterVersion!==1;
-  return {...catalogDefaults,...saved,kindFilterVersion:1,search:!legacy && typeof saved?.search==='string' ? saved.search : '',page:!legacy && Number.isSafeInteger(saved?.page) && saved!.page!>0 ? saved!.page! : 1,kind:!legacy&&catalogKinds.some(kind=>kind===saved?.kind)?saved!.kind!:'ALL',editor:saved?.editor && typeof saved.editor.values==='object' && typeof saved.editor.original==='object' && Number.isSafeInteger(saved.editor.version) ? saved.editor : null};
+  const status=catalogActiveStatus(saved?.status);
+  return {...catalogDefaults,...saved,status,kindFilterVersion:1,search:!legacy && typeof saved?.search==='string' ? saved.search : '',page:!legacy && (resource==='catalog-numbering'||saved?.status===status) && Number.isSafeInteger(saved?.page) && saved!.page!>0 ? saved!.page! : 1,kind:!legacy&&catalogKinds.some(kind=>kind===saved?.kind)?saved!.kind!:'ALL',editor:saved?.editor && typeof saved.editor.values==='object' && typeof saved.editor.original==='object' && Number.isSafeInteger(saved.editor.version) ? saved.editor : null};
 }
 export function CatalogWorkspace({session, tenantId, resource, scope, onError, heading}: {session:Session;tenantId:string;resource:CatalogResource;scope:(path:string)=>string;onError:(e:unknown)=>string;heading:ReactNode}) {
   const t=useTranslations('catalog'), a=useTranslations('app'), r=useTranslations('resources');
+  const statusLabel=useTranslations('pricing');
   const tenant=session.isSuperAdmin ? tenantId : session.tenantId || '';
   const key=catalogKey(session.id,tenant,resource), endpoint='/catalog/'+resource.replace('catalog-','');
   const [state,setState]=useState<CatalogState>(()=>restored(key,resource));
@@ -109,7 +111,7 @@ export function CatalogWorkspace({session, tenantId, resource, scope, onError, h
         const items=kinds.map((kind,i): Row=>({...configs[i],id:kind,kind})).filter(row=>(state.kind==='ALL'||row.kind===state.kind)&&(!search||[t(String(row.kind)),t(String(row.mode)),row.prefix,row.nextNumber].some(value=>String(value??'').toLocaleLowerCase().includes(search))));
         data={items,total:items.length,page:1,pageSize:25};
       }
-      else data=await api<Page>(url(`?page=${state.page}&pageSize=25&search=${encodeURIComponent(state.search)}${resource==='catalog-types'&&state.kind!=='ALL'?'&kind='+state.kind:''}`),'GET',undefined,{signal:controller.signal});
+      else data=await api<Page>(url(`?page=${state.page}&pageSize=25&search=${encodeURIComponent(state.search)}${resource==='catalog-types'&&state.kind!=='ALL'?'&kind='+state.kind:''}&status=${state.status}`),'GET',undefined,{signal:controller.signal});
       let refs:Row[]=[];
       if(resource==='catalog-categories') refs=(await api<{items:Row[]}>(url('/tree'),'GET',undefined,{signal:controller.signal})).items;
       if(resource==='catalog-units' && stateRef.current.conversion) refs=await allUnits(controller.signal);
@@ -152,7 +154,7 @@ export function CatalogWorkspace({session, tenantId, resource, scope, onError, h
       }
     })().catch(e=>{if(alive){setStale(!!stateRef.current.editor);fail(e);}}).finally(()=>{if(alive)setLoading(false);});
     return()=>{alive=false;controller.abort();};
-  },[key,resource,scope,state.search,state.page,state.kind,revision,readable]);
+  },[key,resource,scope,state.search,state.page,state.kind,state.status,revision,readable]);
   async function open(row:Row|null, readOnly=false) {
     if(busy||pending)return;
     setError('');setStale(false);setBusy(true);
@@ -267,6 +269,7 @@ export function CatalogWorkspace({session, tenantId, resource, scope, onError, h
     {!readable?<p>{a('noAccess')}</p>:<Card className="gap-0 overflow-hidden py-0">
       <div className="flex items-start gap-2 border-b"><div className="min-w-0 flex-1"><FilterBar id="catalog-filters" expanded={state.filtersExpanded===true} onExpandedChange={filtersExpanded=>change({filtersExpanded})} fields={[
         {key:'search',minWidth:200,grow:true,content:<Input id="catalog-search" aria-label={a('search')} placeholder={a('search')} value={state.search} onChange={e=>change({search:e.target.value,page:1})}/>},
+        ...(resource!=='catalog-numbering'?[{key:'status',minWidth:145,content:<Select value={state.status} onValueChange={status=>change({status:catalogActiveStatus(status),page:1})}><SelectTrigger id="catalog-reference-status" aria-label={statusLabel('status')} className="w-full"><SelectValue/></SelectTrigger><SelectContent>{catalogActiveStatuses.map(status=><SelectItem key={status} value={status}>{status==='ALL'?statusLabel('allStatuses'):t(status==='ACTIVE'?'active':'inactive')}</SelectItem>)}</SelectContent></Select>}]:[]),
         ...((resource==='catalog-numbering'||resource==='catalog-types')?[{key:'kind',minWidth:180,content:<Select value={state.kind} disabled={busy||!!editor} onValueChange={kind=>{setResult(null);change({kind:kind as CatalogState['kind'],page:1});}}><SelectTrigger aria-label={t('kind')} className="w-full"><SelectValue/></SelectTrigger><SelectContent>{['ALL',...catalogKinds].map(kind=><SelectItem key={kind} value={kind}>{kind==='ALL'?t('allKinds'):t(kind)}</SelectItem>)}</SelectContent></Select>}]:[])
        ]}/></div><div className="py-3 pr-3">{icon(a('refresh'),RefreshCw,()=>setRevision(v=>v+1))}</div></div>
       <Table id="catalog-table" className="w-full text-sm"><TableHeader><TableRow>{columns.map(c=><TableHead kind={c==='is_active'?'status':['decimal_places','nextNumber','padding','factor_to_base','sort_order','version'].includes(c)?'number':'text'} key={c}>{t(c)}</TableHead>)}<TableHead kind="actions" className="w-44 min-w-44 max-w-44">{a('actions')}</TableHead></TableRow></TableHeader><TableBody>

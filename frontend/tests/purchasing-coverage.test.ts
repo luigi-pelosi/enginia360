@@ -157,10 +157,10 @@ test("company Add requires explicit site mode; duplicates cannot be added", () =
   let changed: any;
   const h = harness("it", {0: company});
   const tree = h.components.PurchasingCoverageEditor({...childProps, draft: {...draft, coverage: []}, onChange: (value: unknown) => {changed = plain(value)}});
-  find(tree, n => n.props?.children === "Aggiungi").props.onClick();
+  find(tree, n => n.props?.["aria-label"] === "Aggiungi Azienda").props.onClick();
   assert.deepEqual(changed, [{companyId: company, siteScope: "", siteIds: []}]);
   const duplicate = harness("it", {0: company}).components.PurchasingCoverageEditor({...childProps, onChange: () => {throw Error("duplicate")}});
-  const add = find(duplicate, n => n.props?.children === "Aggiungi");
+  const add = find(duplicate, n => n.props?.["aria-label"] === "Aggiungi Azienda");
   assert.equal(add.props.disabled, true); add.props.onClick();
   assert.deepEqual(h.apiCalls, []);
 });
@@ -178,7 +178,7 @@ test("mode/site/remove handlers only edit the draft and all_sites clears staged 
   assert.equal(select.props.checked, true); select.props.onCheckedChange(false);
   assert.deepEqual(changed, [{...entry, siteIds: []}]);
   assert.equal(find(tree, n => n.props?.["data-coverage-site"] === "other"), undefined);
-  find(tree, n => n.props?.children === "Rimuovi").props.onClick();
+  find(tree, n => n.props?.["aria-label"]?.startsWith("Rimuovi ")).props.onClick();
   assert.deepEqual(changed, []);
   assert.deepEqual(h.apiCalls, []);
 });
@@ -198,7 +198,7 @@ test("Add, mode and site handlers stage a parent-owned creation draft before the
     staged = (parent.updates[9] as Function)(staged);
   };
   const add = harness("it", {0: company}).components.PurchasingCoverageEditor({...childProps, draft: staged, onChange: update});
-  find(add, n => n.props?.children === "Aggiungi").props.onClick();
+  find(add, n => n.props?.["aria-label"] === "Aggiungi Azienda").props.onClick();
   assert.equal(staged.coverage[0].siteScope, "");
   const chooseMode = harness().components.PurchasingCoverageEditor({...childProps, draft: staged, onChange: update});
   find(chooseMode, n => n.props?.onValueChange && find(n, child => child.props?.["data-coverage-mode"] === company)).props.onValueChange("selected_sites");

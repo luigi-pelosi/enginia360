@@ -1,4 +1,4 @@
-"""Espande soltanto i cinque include ordinati della baseline finale."""
+"""Espande soltanto gli include canonici ordinati della baseline."""
 from pathlib import Path
 
 _CANONICAL_INCLUDES = (
@@ -7,6 +7,7 @@ _CANONICAL_INCLUDES = (
     r'\ir masterdata_catalog.sql',
     r'\ir seeds/countries.sql',
     r'\ir taxmanagement.sql',
+    r'\ir pricing.sql',
 )
 
 
@@ -31,5 +32,5 @@ def load_foundation_sql(path: str | Path | None = None) -> str:
     source = baseline.read_text()
     directives = tuple(line for line in source.splitlines() if line.lstrip().startswith('\\'))
     if directives != _CANONICAL_INCLUDES:
-        raise ValueError('Attesi gli include canonici Business Partner, Payments, Catalogo, Nazioni e TaxManagement')
+        raise ValueError('Attesi tutti gli include canonici della baseline')
     return read_sql(baseline)

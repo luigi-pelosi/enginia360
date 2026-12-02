@@ -118,11 +118,13 @@ public static class BusinessPartnerCompanyEndpoints
         var role=Parameter(ctx,"role");if(role.Length>0)BusinessPartnerEligibility.ValidateRole(role);
         var usableText=Parameter(ctx,"usableOnly");Check.Require(usableText is "" or "true" or "false");var usable=usableText=="true";
         var search=Parameter(ctx,"search");Check.Require(search.Length<=200 && !search.Any(char.IsControl));
+        var status=ctx.Request.Query.ContainsKey("status") ? Parameter(ctx,"status") : "ALL";
+        Check.Require(status is "ALL" or "ACTIVE" or "BLOCKED");
         int Number(string key,int fallback,int max){var text=Parameter(ctx,key);if(text=="")return fallback;Check.Require(int.TryParse(text,out var number) && number>=1 && number<=max);return number;}
         var page=Number("page",1,100000);var pageSize=Number("pageSize",25,100);
-        var where="cbp.tenant_id=@t AND cbp.company_id=ANY(@ids::uuid[]) AND (@search='' OR strpos(lower(concat_ws(' ',b.code,b.legal_name,b.first_name,b.last_name)),lower(@search))>0) AND "+
+        var where="cbp.tenant_id=@t AND cbp.company_id=ANY(@ids::uuid[]) AND (@status='ALL' OR cbp.status=@status) AND (@search='' OR strpos(lower(concat_ws(' ',b.code,b.legal_name,b.first_name,b.last_name)),lower(@search))>0) AND "+
             "((@role='' AND NOT @usable) OR EXISTS(SELECT 1 FROM masterdata.company_business_partner_role cr WHERE cr.tenant_id=cbp.tenant_id AND cr.company_business_partner_id=cbp.id AND (@role='' OR cr.role_code=@role) AND (NOT @usable OR ("+BusinessPartnerEligibility.ActiveStates+" AND "+UsableRole+"))))";
-        (string Name,object? Value)[] values=[("t",tenant),("ids",ids),("role",role),("search",search),("usable",usable)];
+        (string Name,object? Value)[] values=[("t",tenant),("ids",ids),("role",role),("status",status),("search",search),("usable",usable)];
         var total=(long)(await db.Scalar("SELECT count(*) "+BusinessPartnerEligibility.Joins+" WHERE "+where,values.Concat(UseParameters(grants)).ToArray()))!;
         var items=await Query(db,grants,where+" ORDER BY cbp.created_at,cbp.id LIMIT @size OFFSET @offset",true,values.Concat(new (string Name,object? Value)[]{("size",pageSize),("offset",(page-1)*pageSize)}).ToArray());
         return Results.Ok(new{items,total,page,pageSize});

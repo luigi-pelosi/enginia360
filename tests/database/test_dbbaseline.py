@@ -7,10 +7,10 @@ from test_foundation import TABLES, fixture, table_schema
 
 class BaselineInvariantTests(unittest.TestCase):
     def test_exact_table_inventory(self):
-        names = json.loads(sql("SELECT json_agg(schemaname||'.'||tablename ORDER BY schemaname,tablename) FROM pg_tables WHERE schemaname IN ('foundation','masterdata','taxmanagement')").stdout)
+        names = json.loads(sql("SELECT json_agg(schemaname||'.'||tablename ORDER BY schemaname,tablename) FROM pg_tables WHERE schemaname IN ('foundation','masterdata','taxmanagement','pricing')").stdout)
         self.assertEqual(sorted(table_schema(t)+'.'+t for t in TABLES), names)
-        self.assertEqual(len(TABLES), 65)
-        self.assertEqual(len(names), 65)
+        self.assertEqual(len(TABLES), 80)
+        self.assertEqual(len(names), 80)
         self.assertEqual(sum(name.startswith('taxmanagement.') for name in names), 16)
 
     def test_runtime_role_has_no_escalation_or_ownership(self):
@@ -94,8 +94,18 @@ class BaselineInvariantTests(unittest.TestCase):
         codes += ['tax-rules.'+a for a in ('read','create','update','validate','publish','withdraw','install_templates')]
         codes += ['tax-determination.'+a for a in ('read','simulate','determine')]
         codes += ['tax-calculation.'+a for a in ('read','simulate','calculate')]
-        self.assertEqual(len(codes), 147)
-        self.assertEqual(len(set(codes)),147)
+        codes += ['pricing.price_lists.'+a for a in ('read','create','update','activate','deactivate','archive')]
+        codes += ['pricing.settings.read','pricing.settings.update']
+        codes += ['pricing.price_list_items.'+a for a in ('read','create','update','delete')]
+        codes += ['pricing.price_versions.'+a for a in ('publish','close','cancel')]
+        codes += ['pricing.policies.'+a for a in ('read','create','update','activate','deactivate','archive')]
+        codes += ['pricing.conditions.'+a for a in ('read','create','update','delete','publish','close','cancel')]
+        codes += [f'pricing.{family}.{action}' for family in ('price_list_assignments', 'policy_assignments')
+                  for action in ('read', 'create', 'update', 'delete', 'publish', 'close', 'cancel')]
+        codes += ['pricing.determination.'+a for a in ('execute','simulate','trace')]
+        codes += ['pricing.calculation.'+a for a in ('execute','simulate','breakdown.read')]
+        self.assertEqual(len(codes), 195)
+        self.assertEqual(len(set(codes)), 195)
         base="BEGIN;INSERT INTO foundation.tenant(id,code,name) VALUES('95000000-0000-0000-0000-000000000001','catalog-proof','Verifica');"
         values=','.join("('95000000-0000-0000-0000-000000000001','"+c+"','Operazione',true)" for c in codes)
         result=sql(base+'INSERT INTO foundation.permission(tenant_id,code,name,is_system) VALUES '+values+';SELECT count(*) FROM foundation.role_permission;ROLLBACK;',role='enginia360_app')
@@ -109,7 +119,12 @@ class BaselineInvariantTests(unittest.TestCase):
                      'settings.read','settings.create','settings.update','settings.delete',
                      'countries.create','countries.update','countries.delete',
                      'cities.create','cities.update','cities.delete',
-                     'currencies.create','currencies.update','currencies.delete'):
+                     'currencies.create','currencies.update','currencies.delete',
+                     'pricing.price_lists.delete','pricing.settings.create','pricing.settings.read.extra',
+                     'pricing.item_groups.read','pricing.item_groups.manage',
+                     'pricing.price_list_assignments.archive','pricing.pricing_policy_assignments.read',
+                     'pricing.determination.read','pricing.determination.execute.extra','pricing.determination.TRACE',
+                     'pricing.calculation.read','pricing.calculation.breakdown.execute','pricing.calculation.EXECUTE'):
             result=sql(base+"INSERT INTO foundation.permission(tenant_id,code,name,is_system) VALUES('95000000-0000-0000-0000-000000000001','"+code+"','Non ammesso',true);ROLLBACK;",check=False)
             self.assertNotEqual(result.returncode,0)
             self.assertIn('permission_system_code_check',result.stderr)

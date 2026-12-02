@@ -31,6 +31,7 @@ public static class PermissionCatalog
             .Select(action => "tax-rules." + action))
         .Concat(new[] { "read", "simulate", "determine" }.Select(action => "tax-determination." + action))
         .Concat(new[] { "read", "simulate", "calculate" }.Select(action => "tax-calculation." + action))
+        .Concat(Enginia360.Modules.PricingManagement.PricingPermissions.All)
         .Concat(new[] { "read", "create", "update", "activate", "suspend", "register", "close", "assign_regime", "schedule_regime" }
             .Select(action => "company-tax-configurations." + action))
         .Concat(ResourceCatalog.Links.Values.Select(r => r.Permission)).Concat(new[]{"payment-methods.read","payment-methods.create","payment-methods.update","payment-terms.read","payment-terms.create","payment-terms.update","payment-settings.read","payment-settings.update","payment-partner-defaults.read","payment-partner-defaults.update","payment-schedule.preview","payment-resolution.read"}).Concat(new[]{"roles.assign_companies","business-partner-companies.read","business-partner-companies.create","business-partner-companies.update","business-partner-companies.use_customer","business-partner-companies.use_supplier"}).Append("business-partner-numbering.read").Append("business-partner-numbering.update").Append("purchasing-organizations.assign_scope").Append("permissions.read").Append("users.reset_password").Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();

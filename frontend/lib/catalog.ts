@@ -4,14 +4,25 @@ export const catalogKinds = ['GOOD','INTANGIBLE','SERVICE','CHARGE'] as const;
 export type CatalogKind = typeof catalogKinds[number];
 export type CatalogResource = 'catalog-units' | 'catalog-categories' | 'catalog-types' | 'catalog-numbering' | 'catalog-brands';
 export type CatalogEditor = {id: string | null; version: number; values: Record<string, unknown>; original: Record<string, unknown>; readonly?: boolean};
-export type CatalogState = {filtersExpanded?: boolean; search: string; page: number; editor: CatalogEditor | null; deleting: Row | null; kind: 'ALL' | CatalogKind; kindFilterVersion?: number; conversion: {sourceId: string; targetId: string; quantity: string} | null};
+export const catalogActiveStatuses=['ACTIVE','INACTIVE','ALL'] as const;
+export type CatalogActiveStatus=typeof catalogActiveStatuses[number];
+export function catalogActiveStatus(value:unknown):CatalogActiveStatus {return value==='ACTIVE'||value==='INACTIVE'?value:'ALL';}
+export type CatalogState = {filtersExpanded?: boolean; search: string; page: number; status:CatalogActiveStatus; editor: CatalogEditor | null; deleting: Row | null; kind: 'ALL' | CatalogKind; kindFilterVersion?: number; conversion: {sourceId: string; targetId: string; quantity: string} | null};
 export type CatalogPending = {method: string; id: string | null; kind: string; values: Record<string, unknown>; version: number; committed?: boolean};
-export const catalogDefaults: CatalogState = {search:'',page:1,editor:null,deleting:null,kind:'ALL',kindFilterVersion:1,conversion:null};
+export const catalogDefaults: CatalogState = {search:'',page:1,status:'ALL',editor:null,deleting:null,kind:'ALL',kindFilterVersion:1,conversion:null};
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>;
 export function catalogKey(user: string, tenant: string, resource: string) {return `catalog:v1:${encodeURIComponent(user)}:${encodeURIComponent(tenant)}:${resource}`;}
 export function readCatalog<T>(storage: Storage, key: string): T | null {try {return JSON.parse(storage.getItem(key) || 'null');} catch {return null;}}
 export function storeCatalog(storage: Storage, key: string, value: unknown) {try {if(value === null) storage.removeItem(key); else storage.setItem(key,JSON.stringify(value)); return true;} catch {return false;}}
-export function resetCatalog(storage: Storage, key: string) {try {if (!storage.getItem(key+':pending')) storeCatalog(storage,key,null);} catch { /* Un guard illeggibile non autorizza il reset. */ }}
+export function resetCatalog(storage: Storage, key: string) {
+ try {
+  if(!storage.getItem(key+':pending')) {storeCatalog(storage,key,null);return;}
+  const saved=readCatalog<Record<string,unknown>>(storage,key);
+  if(!saved||typeof saved!=='object'||Array.isArray(saved))return;
+  for(const field of ['filtersExpanded','search','page','status','kind','itemTypeId','companyId','enabled','canSell','canPurchase','canTrackStock','unitStatus','draftCompanyStatus'])delete saved[field];
+  storeCatalog(storage,key,saved);
+ } catch { /* Un guard illeggibile non autorizza il reset. */ }
+}
 export function categoryParents(rows: Row[], id: string | null) {
   const excluded = new Set(id ? [id] : []);
   const children = new Map<string, string[]>();

@@ -26,7 +26,9 @@ public static class TaxCalculationEngine
     private sealed record GroupKey(Guid Code, Guid Version, string Type, Guid Country,
         string Rate, string Treatment, string? Nature, string Liable, string Collection, string PriceMode);
 
-    public static TaxCalculationResult Calculate(TaxCalculationRequest request)
+    public static TaxCalculationResult Calculate(TaxCalculationRequest request) => Calculate(request, allowZeroPrice: false);
+
+    internal static TaxCalculationResult Calculate(TaxCalculationRequest request, bool allowZeroPrice)
     {
         Require(request != null, "tax_calculation_request_required");
         TaxRoundingService.ValidatePolicy(request!.Policy);
@@ -52,7 +54,8 @@ public static class TaxCalculationEngine
             Require(line.PriceMode is "TAX_EXCLUSIVE" or "TAX_INCLUSIVE", "tax_calculation_invalid_price_mode", field + ".price_mode");
             Require(line.Currency == null || line.Currency == request.Currency, "tax_calculation_currency_mismatch", field + ".currency");
             var quantity = Parse(line.Quantity, 14, 6, field + ".quantity", true);
-            var price = Parse(line.UnitPrice, 12, 8, field + ".unit_price", true);
+            // Il gateway interno può ricevere una riga commerciale azzerata; il DTO pubblico resta invariato.
+            var price = Parse(line.UnitPrice, 12, 8, field + ".unit_price", !allowZeroPrice);
             var initial = quantity * price;
             initial.CheckMoney(field + ".unit_price");
             if (line.DeductiblePercentage != null)

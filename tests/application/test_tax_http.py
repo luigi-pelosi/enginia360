@@ -73,6 +73,18 @@ class TaxHttp(unittest.TestCase):
         for route in ('types', 'nature-codes'):
             self.req(route, 'POST', {}, 404)
 
+    def test_type_status_filters_before_count_and_pagination(self):
+        active = self.req('types', is_active='true', pageSize=1)
+        inactive = self.req('types', is_active='false', pageSize=1)
+        all_types = self.req('types', pageSize=1)
+        self.assertEqual(active['total'], 1)
+        self.assertEqual([x['code'] for x in active['items']], ['VAT'])
+        self.assertEqual(inactive['total'], 4)
+        self.assertEqual(len(inactive['items']), 1)
+        self.assertFalse(inactive['items'][0]['is_active'])
+        self.assertEqual(all_types['total'], 5)
+        self.req('types', is_active='invalid', expected=400)
+
     def test_create_metadata_atomic_versions_and_temporal_resolution(self):
         row = self.create()
         self.assertEqual(row['versions'][0]['rate'], '22.000000')
@@ -93,6 +105,38 @@ class TaxHttp(unittest.TestCase):
         events = self.req('codes/' + row['id'] + '/audit')['items']
         self.assertEqual(len(events), 3)
         self.assertTrue(all(e['tax_code_id'] == row['id'] for e in events))
+
+    def test_audit_records_persisted_business_reference_and_schedule_snapshots(self):
+        row = self.create(legal_reference='Riferimento iniziale')
+        code = 'codes/' + row['id']
+        changed = self.update(row, {'name': '  IVA verificata  ', 'description': 'Descrizione'})
+        future = self.schedule(changed)
+        inactive = self.req(code + '/deactivate', 'POST', {'expectedVersion': future['version']})
+        self.req(code + '/reactivate', 'POST', {'expectedVersion': inactive['version']})
+        self.schedule(changed, date='2028-01-01', expected=409)
+
+        events = {e['action']: e['details'] for e in self.req(code + '/audit')['items']}
+        self.assertEqual(set(events), {'create', 'update', 'schedule', 'deactivate', 'reactivate'})
+        self.assertEqual(json.loads(self.sql(
+            "SELECT jsonb_object_agg(action,details) FROM foundation.audit_event "
+            f"WHERE tenant_id='{self.tenant_id}' AND resource='tax-codes' AND record_id='{row['id']}'")), events)
+        for action, details in events.items():
+            with self.subTest(action=action):
+                self.assertEqual(details.get('code'), row['code'])
+        self.assertIsNone(events['create']['before'])
+        self.assertEqual(events['update']['before'], {'name': row['name'], 'description': None, 'version': row['version']})
+        self.assertEqual(events['update']['after'], {'name': changed['name'], 'description': changed['description'], 'version': changed['version']})
+        scheduled = events['schedule']
+        self.assertIn('fiscalVersion', scheduled['before'])
+        self.assertIsNone(scheduled['before']['fiscalVersion'])
+        before, after = scheduled['before']['predecessor'], scheduled['after']['predecessor']
+        self.assertEqual(before['valid_from'], row['versions'][0]['valid_from'])
+        self.assertEqual(before['valid_to'], row['versions'][0]['valid_to'])
+        self.assertEqual(after['valid_to'], future['versions'][0]['valid_to'])
+        self.assertEqual(scheduled['after']['fiscalVersion']['rate'], future['versions'][1]['rate'])
+        self.assertEqual(scheduled['after']['fiscalVersion']['id'], future['versions'][1]['id'])
+        self.assertEqual(events['deactivate']['before']['is_active'], True)
+        self.assertEqual(events['reactivate']['before']['is_active'], False)
 
     def test_tenant_isolation_scope_uniqueness_and_no_deletion(self):
         row = self.create()

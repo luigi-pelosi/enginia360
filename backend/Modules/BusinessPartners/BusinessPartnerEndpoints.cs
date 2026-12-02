@@ -31,14 +31,17 @@ public static class BusinessPartnerEndpoints
             }
             var page=Page("page",1,100000);var pageSize=Page("pageSize",25,100);
             var search=ctx.Request.Query["search"].ToString();Check.Require(search.Length<=200 && !search.Any(char.IsControl));
+            var statuses=ctx.Request.Query["status"];var status=statuses.Count==0 ? "ALL" : statuses.ToString();
+            Check.Require(statuses.Count<=1 && status is "ALL" or "DRAFT" or "ACTIVE" or "BLOCKED" or "ARCHIVED");
             const string where="""
-                b.tenant_id=@t AND (@search='' OR strpos(lower(concat_ws(' ',b.legal_name,b.first_name,b.last_name,b.code)),lower(@search))>0
+                b.tenant_id=@t AND (@status='ALL' OR b.status=@status) AND (@search='' OR strpos(lower(concat_ws(' ',b.legal_name,b.first_name,b.last_name,b.code)),lower(@search))>0
                 OR EXISTS(SELECT 1 FROM masterdata.business_partner_tax_identifier x WHERE x.tenant_id=b.tenant_id AND x.business_partner_id=b.id AND (strpos(lower(x.value),lower(@search))>0 OR strpos(lower(x.normalized_value),lower(@normalized))>0))
                 OR EXISTS(SELECT 1 FROM masterdata.business_partner_contact_channel x WHERE x.tenant_id=b.tenant_id AND x.business_partner_id=b.id AND strpos(lower(x.value),lower(@search))>0))
                 """;
             var normalized=PartnerInput.NormalizeTax(search);
-            var total=(long)(await db.Scalar("SELECT count(*) FROM masterdata.business_partner b WHERE "+where,("t",tenant),("search",search),("normalized",normalized.Length==0 ? search : normalized)))!;
-            await using var cmd=await db.Command("SELECT to_jsonb(b)::text FROM masterdata.business_partner b WHERE "+where+" ORDER BY b.created_at,b.id LIMIT @size OFFSET @offset",("t",tenant),("search",search),("normalized",normalized.Length==0 ? search : normalized),("size",pageSize),("offset",(page-1)*pageSize));
+            (string Name,object? Value)[] values=[("t",tenant),("status",status),("search",search),("normalized",normalized.Length==0 ? search : normalized)];
+            var total=(long)(await db.Scalar("SELECT count(*) FROM masterdata.business_partner b WHERE "+where,values))!;
+            await using var cmd=await db.Command("SELECT to_jsonb(b)::text FROM masterdata.business_partner b WHERE "+where+" ORDER BY b.created_at,b.id LIMIT @size OFFSET @offset",[..values,("size",pageSize),("offset",(page-1)*pageSize)]);
             await using var reader=await cmd.ExecuteReaderAsync();var items=new List<JsonElement>();
             while(await reader.ReadAsync()) items.Add(JsonSerializer.Deserialize<JsonElement>(reader.GetString(0)));
             return Results.Ok(new{items,total,page,pageSize});

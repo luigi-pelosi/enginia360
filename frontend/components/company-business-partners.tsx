@@ -24,6 +24,9 @@ export function CompanyBusinessPartners({session, scope, onError, onOpenPartner,
   const [loading, setLoading] = useState(false), [optionsLoading, setOptionsLoading] = useState(true), [optionsError, setOptionsError] = useState(""), [revision, setRevision] = useState(0);
   const [restoredKey, setRestoredKey] = useState<string | null | undefined>(undefined);
   const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [status, setStatus] = useState("ALL");
+  const statuses = ["ALL", "ACTIVE", "BLOCKED"];
+  const statusLabels = useTranslations("pricing");
   useEffect(() => {
     let saved;
     try {saved = recoveryKey ? JSON.parse(sessionStorage.getItem(recoveryKey) || "null")?.companyFilters : null;} catch {saved = null;}
@@ -34,12 +37,13 @@ export function CompanyBusinessPartners({session, scope, onError, onOpenPartner,
     setSearch(typeof saved?.search === "string" ? saved.search.slice(0, 200) : "");
     setPage(Number.isSafeInteger(saved?.page) && saved.page > 0 ? saved.page : 1);
     setFiltersExpanded(saved?.filtersExpanded === true);
+    setStatus(statuses.includes(saved?.status) ? saved.status : "ALL");
     setRestoredKey(recoveryKey ?? null);
   }, [recoveryKey]);
   useEffect(() => {
     if (!recoveryKey || restoredKey !== recoveryKey || optionsLoading) return;
-    try {const stored = JSON.parse(sessionStorage.getItem(recoveryKey) || "null"); sessionStorage.setItem(recoveryKey, JSON.stringify({...stored, companyFilters: {version: 2, companyId, role, usableOnly, search, page, filtersExpanded}}));} catch { /* Il recupero è facoltativo. */ }
-  }, [recoveryKey, restoredKey, optionsLoading, companyId, role, usableOnly, search, page, filtersExpanded]);
+    try {const stored = JSON.parse(sessionStorage.getItem(recoveryKey) || "null"); sessionStorage.setItem(recoveryKey, JSON.stringify({...stored, companyFilters: {version: 2, companyId, role, usableOnly, search, page, filtersExpanded, status}}));} catch { /* Il recupero è facoltativo. */ }
+  }, [recoveryKey, restoredKey, optionsLoading, companyId, role, usableOnly, search, page, filtersExpanded, status]);
   useEffect(() => {
     if (!readable) return; let alive = true; const controller = new AbortController(); setOptionsLoading(true); setOptionsError("");
     api<{items: CompanyOption[]}>(scope("/business-partner-companies/options"), "GET", undefined, {signal: controller.signal}).then(data => {if (alive) {const entries = data.items.filter(company => company.permissions.includes("read")); setOptions(entries); setCompanyId(current => entries.some(company => company.id === current) ? current : "");}}).catch(e => {if (alive) {setOptions([]); setCompanyId(""); setOptionsError(onError(e));}}).finally(() => {if (alive) setOptionsLoading(false);});
@@ -47,18 +51,19 @@ export function CompanyBusinessPartners({session, scope, onError, onOpenPartner,
   }, [readable, session, scope, onError, revision]);
   const selectedReadable = readable && (!companyId || options.some(company => company.id === companyId && company.permissions.includes("read")));
   useEffect(() => {
-    if (!selectedReadable || optionsLoading || optionsError) {setResult({items: [], total: 0, page, pageSize: 25}); return;}
+    if (restoredKey !== (recoveryKey ?? null) || !selectedReadable || optionsLoading || optionsError) {setResult({items: [], total: 0, page, pageSize: 25}); return;}
     let alive = true; const controller = new AbortController(); setLoading(true); setError(""); setResult({items: [], total: 0, page, pageSize: 25});
     const endpoint = companyId ? `/companies/${encodeURIComponent(companyId)}/business-partners` : "/business-partner-companies";
-    api<Result>(scope(`${endpoint}?role=${role}&usableOnly=${usableOnly}&search=${encodeURIComponent(search)}&page=${page}&pageSize=25`), "GET", undefined, {signal: controller.signal})
+    api<Result>(scope(`${endpoint}?role=${role}&usableOnly=${usableOnly}&search=${encodeURIComponent(search)}&page=${page}&pageSize=25&status=${status}`), "GET", undefined, {signal: controller.signal})
       .then(data => {if (alive) {setResult(data); if (!data.items.length && page > 1) setPage(Math.max(1, Math.ceil(data.total / 25)));}})
       .catch(e => {if (alive) setError(onError(e));}).finally(() => {if (alive) setLoading(false);});
     return () => {alive = false; controller.abort();};
-  }, [selectedReadable, companyId, role, usableOnly, search, page, revision, optionsLoading, optionsError, scope, onError]);
+  }, [selectedReadable, companyId, role, usableOnly, search, page, revision, optionsLoading, optionsError, scope, onError, status, restoredKey, recoveryKey]);
   if (!readable) return null;
   return <Card data-company-partners className="gap-0 overflow-hidden py-0">
     <FilterBar id="company-partner-filters" expanded={filtersExpanded} onExpandedChange={setFiltersExpanded} fields={[
       {key: "search", minWidth: 224, grow: true, content: (<div className="space-y-2"><Label htmlFor="company-partner-search">{a("search")}</Label><Input id="company-partner-search" value={search} maxLength={200} onChange={event => {setSearch(event.target.value); setPage(1);}} /></div>)},
+      {key: "status", minWidth: 175, content: (<div className="space-y-2"><Label htmlFor="company-partner-status">{t("relationshipStatus")}</Label><Select value={status} onValueChange={value => {if (statuses.includes(value)) {setStatus(value); setPage(1);}}}><SelectTrigger id="company-partner-status" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{statuses.map(value => <SelectItem key={value} value={value}>{value === "ALL" ? statusLabels("allStatuses") : t(value)}</SelectItem>)}</SelectContent></Select></div>)},
       {key: "company", minWidth: 200, content: (<div className="space-y-2"><Label htmlFor="company-partner-company">{t("company")}</Label><Select value={companyId || "all"} disabled={optionsLoading || Boolean(optionsError)} onValueChange={value => {if (!optionsLoading && (value === "all" || options.some(company => company.id === value && company.permissions.includes("read")))) {setCompanyId(value === "all" ? "" : value); setPage(1);}}}><SelectTrigger id="company-partner-company" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">{t("allCompanies")}</SelectItem>{options.map(company => <SelectItem key={company.id} value={company.id}>{company.name}{company.code ? ` · ${company.code}` : ""}{!company.is_enabled ? ` · ${a("disabled")}` : ""}</SelectItem>)}</SelectContent></Select></div>)},
       {key: "role", minWidth: 160, content: (<div className="space-y-2"><Label htmlFor="company-partner-role">{t("role")}</Label><Select value={role || "all"} onValueChange={value => {if (["all", "CUSTOMER", "SUPPLIER"].includes(value)) {setRole(value === "all" ? "" : value); setPage(1);}}}><SelectTrigger id="company-partner-role" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">{t("allRoles")}</SelectItem>{["CUSTOMER", "SUPPLIER"].map(value => <SelectItem key={value} value={value}>{t(value)}</SelectItem>)}</SelectContent></Select></div>)},
       {key: "usable", minWidth: 220, content: (<div className="flex items-center justify-between gap-3"><Label className="flex items-center gap-2"><Checkbox id="company-partner-usable" checked={usableOnly} onCheckedChange={checked => {setUsableOnly(checked === true); setPage(1);}} />{t("usableOnly")}</Label><Button type="button" size="icon" variant="ghost" data-action="refresh-company-partners" aria-label={a("refresh")} disabled={loading || optionsLoading} onClick={() => setRevision(value => value + 1)}><RefreshCw size={16} /></Button></div>)},

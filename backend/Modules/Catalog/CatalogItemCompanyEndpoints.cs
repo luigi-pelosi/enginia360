@@ -131,7 +131,13 @@ public static class CatalogItemCompanyEndpoints
         var tenant=await Tenant(ctx,db);_=await Item(db,tenant,itemId);
         var grants=await CatalogCompanyAuthorization.Resolve(db,Security.State(ctx),tenant);
         var ids=grants.Where(x=>x.Value.Contains("read")).Select(x=>x.Key).ToArray();
-        return Results.Ok(new {items=await Query(db,"x.tenant_id=@t AND x.item_id=@i AND x.company_id=ANY(@ids::uuid[]) ORDER BY lower(c.name),x.id",("t",tenant),("i",itemId),("ids",ids))});
+        var enabled=Parameter(ctx,"enabled");Require(enabled is "" or "ALL" or "ENABLED" or "DISABLED",400,"invalid_enabled_filter");
+        const string scope="x.tenant_id=@t AND x.item_id=@i AND x.company_id=ANY(@ids::uuid[])";
+        (string Name,object? Value)[] args=[("t",tenant),("i",itemId),("ids",ids),("enabled",enabled)];
+        // La scelta di nuove aziende richiede anche le associazioni nascoste dal filtro.
+        var associatedCompanyIds=(Guid[])(await db.Scalar("SELECT ARRAY(SELECT x.company_id FROM masterdata.catalog_item_company x WHERE "+scope+" ORDER BY x.company_id)",args))!;
+        var items=await Query(db,scope+" AND (@enabled IN ('','ALL') OR x.is_enabled=(@enabled='ENABLED')) ORDER BY lower(c.name),x.id",args);
+        return Results.Ok(new {items,associatedCompanyIds});
     }
     private static async Task<IResult> Get(HttpContext ctx,AppDb db,Guid companyId,Guid itemId)
     {

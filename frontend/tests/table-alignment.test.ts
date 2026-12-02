@@ -24,7 +24,7 @@ for (const kind of [undefined, 'text', 'number', 'status', 'actions']) {
     const headClasses = head.props.className.split(' '), cellClasses = cell.props.className.split(' ');
     assert.equal(head.props['data-kind'], kind ?? 'text');
     assert.equal(cell.props['data-kind'], kind ?? 'text');
-    assert.deepEqual(headClasses.filter((v: string) => /^text-(left|right|center)$/.test(v)), [!kind || kind === 'text' ? 'text-left' : 'text-center']);
+    assert.deepEqual(headClasses.filter((v: string) => /^text-(left|right|center)$/.test(v)), [kind === 'number' ? 'text-right' : !kind || kind === 'text' ? 'text-left' : 'text-center']);
     assert.deepEqual(cellClasses.filter((v: string) => /^text-(left|right|center)$/.test(v)), [kind === 'number' ? 'text-right' : kind === 'status' || kind === 'actions' ? 'text-center' : 'text-left']);
     assert.ok(cellClasses.includes('w-24')); assert.ok(cellClasses.includes('px-4'));
     if (kind === 'number') {

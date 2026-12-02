@@ -7,14 +7,22 @@ export type ItemKind=CatalogKind;
 export type ItemStatus='ACTIVE'|'SUSPENDED'|'ARCHIVED';
 export type ItemRecord=Row & {version:number;kind:ItemKind;status:ItemStatus;activated_at?:string|null;identifiers:Row[];units:Row[];physicalData:Record<string,unknown>|null};
 export type ItemOptions={types:Row[];categories:Row[];units:Row[];brands:Row[];numbering:Partial<Record<ItemKind,{mode:'AUTO'|'MANUAL'}>>};
+export const commercialCodeFields=['commercial_category_code','commercial_family_code'] as const;
+export const commercialCodeMaxLength=50;
+export const commercialCode=(value:unknown)=>typeof value==='string'?value.trim()||null:null;
 export type ItemEditor={id:string|null;version:number;values:Record<string,unknown>;original:Record<string,unknown>;record:ItemRecord;readonly:boolean;statusDraft?:ItemStatus;physicalDraft?:Record<string,unknown>;taxProfiles?:TaxProfileDraft[];companyDrafts?:ItemCompanyDraft[]};
 export type ItemRowEditor={collection:'identifiers'|'units'|'physical-data';id:string|null;values:Record<string,unknown>;readonly:boolean;version:number};
 export type ItemState={filtersExpanded?:boolean;filterVersion:2;search:string;status:string;itemTypeId:string;page:number;tab:'general'|'identifiers'|'units'|'physical'|'companies'|'taxation';editor:ItemEditor|null;rowEditor:ItemRowEditor|null;removing:boolean;transition:ItemStatus|null;conversion:{sourceUnitId:string;targetUnitId:string;quantity:string}|null};
 export type ItemPending={id:string|null;path:string;method:string;body:unknown;version:number;committed?:boolean};
-export const itemDefaults:ItemState={filterVersion:2,search:'',status:'ACTIVE',itemTypeId:'ALL',page:1,tab:'general',editor:null,rowEditor:null,removing:false,transition:null,conversion:null};
-export function itemInitial():Record<string,unknown>{return {name:'',code:'',description:'',item_type_id:null,category_id:null,base_uom_id:null,brand_id:null};}
+export const itemDefaults:ItemState={filterVersion:2,search:'',status:'ALL',itemTypeId:'ALL',page:1,tab:'general',editor:null,rowEditor:null,removing:false,transition:null,conversion:null};
+export function itemInitial():Record<string,unknown>{return {name:'',code:'',description:'',item_type_id:null,category_id:null,base_uom_id:null,brand_id:null,commercial_category_code:null,commercial_family_code:null};}
 const mainFields=['name','code','description','item_type_id','category_id','base_uom_id','brand_id'];
-export function itemValues(values:Record<string,unknown>){return Object.fromEntries(mainFields.map(name=>[name,values[name]===''||values[name]===undefined?null:values[name]]));}
+export function itemValues(values:Record<string,unknown>){
+ return Object.fromEntries([
+  ...mainFields.map(name=>[name,values[name]===''||values[name]===undefined?null:values[name]]),
+  ...commercialCodeFields.filter(name=>Object.hasOwn(values,name)).map(name=>[name,commercialCode(values[name])]),
+ ]);
+}
 export function itemEditor(record:Partial<ItemRecord> & Row,readonly=false):ItemEditor {
  const root={...record,version:Number(record.version??0),status:record.status??'ACTIVE',kind:record.kind??'GOOD',identifiers:record.identifiers??[],units:record.units??[],physicalData:record.physicalData??null} as ItemRecord;
  const values={...itemInitial(),...itemValues(root)};

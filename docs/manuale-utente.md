@@ -237,7 +237,7 @@ L’identità di articoli e servizi è condivisa dalle aziende della stessa orga
 
 ### Articoli e servizi
 
-1. Apri **Anagrafiche → Catalogo → Articoli e servizi → Identità**. Cerca per nome, codice o identificativo; filtra per tipologia e stato. L’elenco iniziale mostra gli articoli **Attivi**; scegli **Tutti** per cercare anche sospesi e archiviati. Il tab **Per azienda** mostra le associazioni aziendali nella stessa schermata, secondo i permessi disponibili.
+1. Apri **Anagrafiche → Catalogo → Articoli e servizi → Identità**. Cerca per nome, codice o identificativo; filtra per tipologia e stato. Il filtro parte da **Tutti gli stati**, inclusi sospesi e archiviati. Il tab **Per azienda** mostra le associazioni aziendali nella stessa schermata, secondo i permessi disponibili.
 2. Premi **Nuovo** e inserisci nome, tipologia, categoria e unità base: sono obbligatori sia in creazione sia in modifica, anche nello stato **Sospeso**. Lo stato predefinito è **Attivo**; **Archiviato** non è disponibile sui nuovi articoli. Il marchio è facoltativo. Un'unità base come G è valida anche se la base generale della dimensione è KG. Gli articoli già presenti con dati incompleti restano consultabili, ma il Salva generale richiede di completarli.
 3. In modalità automatica il codice viene assegnato al salvataggio. In modalità manuale usa soltanto lettere **A–Z/a–z** e cifre **0–9**, per un massimo di **40 caratteri**, senza spazi, accenti o simboli. Dopo la creazione puoi modificarlo soltanto se l'articolo è **Sospeso** e non è mai stato attivato. I codici precedenti non diventano disponibili per altri articoli.
 4. Nelle schede **Identificativi** e **Unità** aggiungi i riferimenti e le confezioni. La scheda **Dati fisici** è disponibile soltanto per i beni; pesi e dimensioni sono facoltativi e riferiti all'unità base.
@@ -317,7 +317,7 @@ In **Abilita per aziende**, aziende e articoli sono mostrati in tabelle paginate
 
 Solo i beni materiali consentono la gestione scorte; questo flag non crea quantità o movimenti. La sospensione blocca l'utilizzo effettivo senza disabilitare le associazioni. L'archiviazione dell'articolo disabilita automaticamente tutte le associazioni aziendali, conservando le impostazioni operative e le unità predefinite; non possono essere riabilitate. Anche un'azienda disabilitata impedisce l'utilizzo effettivo e consente soltanto di disabilitare le associazioni esistenti.
 
-Il tab **Per azienda** in **Anagrafiche → Catalogo → Articoli e servizi** mostra inizialmente le associazioni **Abilitate** delle aziende autorizzate. **Cerca** è il primo filtro a sinistra; seguono azienda, stato associazione e **Vendita consentita**, **Acquisto consentito**, **Scorte consentite**, ciascuno con scelta **Tutti/Sì/No**. Le tre colonne mostrano l'utilizzo effettivamente consentito: tick verde per sì, X rossa per no. Le impostazioni operative restano nel form di modifica. Seleziona **Tutte** o **Disabilitate** per consultare anche le associazioni escluse; tab e filtri restano al refresh, mentre il menu ripristina la vista iniziale autorizzata e **Abilitate**. **Abilita per aziende** consente la selezione esplicita di più articoli e aziende: massimo 100 per insieme e 500 associazioni. Le configurazioni già presenti, incluse quelle disabilitate, restano invariate.
+Il tab **Per azienda** in **Anagrafiche → Catalogo → Articoli e servizi** mostra inizialmente le associazioni in **Tutti gli stati** delle aziende autorizzate. **Cerca** è il primo filtro a sinistra; seguono azienda, stato associazione e **Vendita consentita**, **Acquisto consentito**, **Scorte consentite**, ciascuno con scelta **Tutti/Sì/No**. Le tre colonne mostrano l'utilizzo effettivamente consentito: tick verde per sì, X rossa per no. Le impostazioni operative restano nel form di modifica. Tab e filtri restano al refresh, mentre il menu ripristina la vista iniziale autorizzata. **Abilita per aziende** consente la selezione esplicita di più articoli e aziende: massimo 100 per insieme e 500 associazioni. Le configurazioni già presenti, incluse quelle disabilitate, restano invariate.
 
 Per abilitare più articoli insieme:
 
@@ -430,7 +430,66 @@ La schermata produce simulazioni, anche con bozze esplicitamente selezionate, e 
 
 Servono lettura del simulatore e del calcolo, simulazione di entrambe le funzioni e lettura delle fonti, con gli ambiti aziendali previsti. I tre nuovi permessi di calcolo non vengono assegnati automaticamente ai ruoli; la sola lettura della policy non richiede il permesso della pagina Valute.
 
-## 11. Risolvere i problemi più comuni
+## 11. Pricing
+
+Gli esempi F1–F6 seguono lo stesso caso dimostrativo: l’azienda **Officina Demo** vende il filtro **FLT-01** in **pezzi** al cliente **Trasporti Demo**. Usa dati di prova e verifica che articolo e cliente siano abilitati alla vendita per l’azienda. Gli importi e l’aliquota sono illustrativi; se cambi le date, scegli una data di pricing compresa nei periodi di prezzo, condizione e assegnazione.
+
+### F1 — Listino e predefinito aziendale
+
+1. In **Pricing → Listini**, cerca per codice o nome e filtra per azienda, direzione o valuta.
+2. Seleziona **Nuovo listino**. Inserisci nome, codice, azienda, direzione e valuta. La base iniziale è **Netto**; seleziona **Lordo** per indicare prezzi comprensivi di imposte. Premi **Salva**: il listino nasce in bozza.
+3. Attiva il listino quando è pronto. Da quel momento direzione, valuta e base di prezzo non si possono più cambiare. Puoi disattivarlo e riattivarlo; l'archiviazione è definitiva.
+4. In **Pricing → Configurazione aziendale**, scegli l'azienda e seleziona i listini predefiniti di vendita o acquisto tra quelli attivi. Puoi lasciare entrambi vuoti. Per disattivare o archiviare un listino predefinito, rimuovilo prima dalla configurazione e salva.
+
+**Esempio F1.** Crea `VEN-EUR` con direzione **Vendita**, valuta **EUR** e base **Netto**. Dopo il salvataggio, attivalo e selezionalo come predefinito di vendita di **Officina Demo**. Il listino è pronto a ricevere righe: da solo non dà ancora un prezzo al filtro.
+
+### F2 — Prezzi degli articoli
+
+1. Apri un listino e vai in **Articoli**. Usa **Alla data** per consultare il prezzo pubblicato a un giorno specifico; apri la riga per vedere gli scaglioni e lo storico.
+2. Con **Aggiungi articolo**, digita almeno due caratteri del nome, del codice o di un identificativo alternativo. Seleziona un articolo dai risultati, scegli l’unità di misura e compila la bozza iniziale già aperta.
+3. Indica l’inizio e, se vuoi, l’ultimo giorno di validità. Inserisci lo scaglione che parte da zero e gli eventuali scaglioni successivi. La quantità di prezzo indica a quante unità si riferisce l’importo: ad esempio, €35 per 100 pezzi.
+4. Salva la bozza e usa **Pubblica** quando è pronta. Se il nuovo periodo si sovrappone a uno già pubblicato, usa l’azione di chiusura o annullamento consentita prima di riprovare. Trovi le operazioni registrate in **Audit**.
+
+**Esempio F2.** In `VEN-EUR`, aggiungi **FLT-01** in pezzi. Imposta come primo giorno il **1° dicembre 2026** e come ultimo il **31 dicembre 2026**. Inserisci due scaglioni: da **0** pezzi, **40,00 EUR** per **100** pezzi; da **100** pezzi, **35,00 EUR** per **100** pezzi. Pubblica e consulta **Alla data** per il **15 dicembre 2026**. Lo scaglione da 100 vale per l’intera quantità quando raggiungi la soglia, non solo per i pezzi oltre i primi 99.
+
+### F3 — Politiche e condizioni commerciali
+
+Nella colonna **Azioni**, **Nuova versione** compare solo dopo la prima pubblicazione della stessa condizione. Prima di pubblicarla, usa **Modifica** per aggiornare la bozza iniziale. Una condizione già pubblicata non è eliminabile, anche se il valore mostrato in elenco proviene da una bozza.
+
+Nei form degli elementi pubblicabili, **Salva** chiede se mantenere la bozza o pubblicarla subito. **Annulla** torna al form senza salvare. Per pubblicare servono il permesso dedicato e una bozza valida per la pubblicazione.
+
+1. In **Pricing → Politiche commerciali**, **Nuovo**, **Dettagli** e **Modifica** aprono una pagina dedicata, come per i listini. Crea una politica per azienda e direzione; **Dettagli** apre le schede in sola lettura, **Modifica** consente le operazioni autorizzate. Usa **Torna alle politiche commerciali** per rientrare nell'elenco. Aggiungi i gruppi nella scheda **Gruppi**. Dopo la prima pubblicazione nel gruppo, sequenza, strategia e base di calcolo non si possono più modificare.
+2. Crea una condizione percentuale di sconto o maggiorazione con priorità e periodo di validità. I criteri della stessa riga devono essere tutti soddisfatti; righe diverse sono alternative. Per una condizione senza restrizioni, aggiungi una riga esplicitamente vuota. Se indichi una quantità minima, scegli anche l'unità di misura.
+3. Dalla riga della condizione, **Dettagli** mostra i dati generali e lo storico; apri una versione per consultarne valori, validità e criteri. **Modifica** consente di aggiornare insieme i dati generali e la versione in bozza selezionata, con un solo **Salva**. Le versioni pubblicate o annullate sono consultabili ma non modificabili: per cambiare valori o criteri pubblicati usa **Nuova versione**. Pubblica dalla riga della bozza e verifica il risultato nello storico o nella scheda **Audit**.
+4. In **Catalogo → Articoli e servizi → Identità**, apri il ricambio e compila **Categoria commerciale** e **Famiglia commerciale** direttamente nei dati generali. Sono codici facoltativi del produttore: se ne inserisci uno, indica anche il **Marchio** e premi **Salva**. Nei criteri delle condizioni puoi digitare un codice nuovo o usare i suggerimenti per il marchio selezionato. I codici correnti valgono per tutti i listini; le versioni di prezzo già pubblicate mantengono quelli storici.
+
+**Esempio F3.** Crea la politica di vendita `SCONTO-FILTRI` per **Officina Demo**. Aggiungi un gruppo con sequenza **1**, selezione **Esclusiva** e base **Prezzo di listino**. Crea uno **sconto del 10%** con un criterio per **FLT-01**, valido dal **1° al 31 dicembre 2026**. Pubblica la condizione e attiva la politica. Lo sconto non si applica al cliente finché non assegni la politica.
+
+### F4 — Assegnazioni di listini e politiche
+
+1. Apri **Pricing → Assegnazioni** e scegli **Assegnazioni listini** o **Assegnazioni politiche**. Il filtro parte da **Tutti gli stati**: scegli **Bozza** per vedere solo le configurazioni ancora da pubblicare.
+2. Con **Nuova assegnazione**, indica azienda, direzione, priorità e periodo. Lascia vuota la controparte per una regola aziendale. Per un listino puoi restringere il contesto per produttore, categoria, articolo o natura; il fallback è disabilitato salvo scelta esplicita.
+3. Per una politica, seleziona quella da applicare oppure **Nessuna politica commerciale** per escluderla esplicitamente. Salva la bozza, poi pubblicala. Per cambiare una regola pubblicata, prepara una bozza e usa **Sostituisci assegnazione**. La data di fine mostrata è inclusiva.
+4. Nel Business Partner, apri **Condizioni commerciali** per consultare le assegnazioni dirette e le regole aziendali. Questa vista non determina ancora il prezzo né applica sconti.
+
+**Esempio F4.** Pubblica un’assegnazione diretta di `VEN-EUR` a **Trasporti Demo**, per la vendita dal **1° al 31 dicembre 2026**, con priorità **10** e **Consenti fallback del prezzo** disattivato. Pubblica a parte un’assegnazione di `SCONTO-FILTRI` allo stesso cliente e periodo. Le due assegnazioni svolgono compiti diversi: una sceglie il listino, l’altra lo sconto. Se al posto della politica scegli **Nessuna politica commerciale**, il listino non cambia e un’eventuale politica aziendale non si applica a quel cliente.
+
+### F5 — Determinare prezzo e condizioni
+
+1. In **Pricing → Simulatore pricing**, indica azienda, direzione, controparte, articolo, unità di misura, valuta, quantità e data di pricing.
+2. Premi **Simula**. Il risultato mostra listino, versione, scaglione, prezzo base e condizioni selezionate in sequenza. Non applica gli sconti e non calcola importi di riga o imposte.
+3. Se disponibile, attiva **Includi traccia decisionale** per capire come è stato scelto il prezzo. Se manca un prezzo, controlla unità, valuta e validità: non vengono fatte conversioni. Una data passata non ripristina le anagrafiche o i predefiniti dell’epoca.
+
+**Esempio F5.** Seleziona **Officina Demo**, **Vendita**, **Trasporti Demo**, **FLT-01**, **pezzi**, **EUR**, quantità **200** e **15 dicembre 2026**. Con **Simula** ottieni `VEN-EUR`, lo scaglione da **100**, **35,00 EUR per 100 pezzi** e la condizione **sconto 10%**. I **35,00 EUR** non sono il totale per i 200 pezzi.
+
+### F6 — Simulare il calcolo commerciale e fiscale
+
+1. Nello stesso simulatore, premi **Simula calcolo** con **Includi il calcolo fiscale** disattivato. In **Calcolo economico** trovi i prezzi unitari e gli importi della riga; **Fiscalità** indica **Imposte non calcolate**. Con il permesso di dettaglio puoi consultare anche i singoli sconti o maggiorazioni e lo **Snapshot di calcolo**. Le preferenze di arrotondamento non si modificano dal simulatore né dalla configurazione aziendale in UI.
+2. Per una prova fiscale, se l’opzione è disponibile, attiva **Includi il calcolo fiscale**. Nella sezione **Fiscalità**, indica **Tipo imposta**, **Data fiscale** e i fatti dell’operazione; premi di nuovo **Simula calcolo**. Il calcolo integrato copre solo i casi IVA italiana nazionale ordinaria supportati, in EUR. Un contesto mancante o fuori perimetro non viene trattato come imposta zero. Puoi disattivare l’opzione e riprovare il solo calcolo commerciale.
+
+**Esempio F6.** Riprendi i **200 pezzi** di F5. Il prezzo unitario base è **0,35 EUR**, l’importo base di riga **70,00 EUR**, lo sconto **7,00 EUR** e l’importo commerciale netto **63,00 EUR**. Per la variante fiscale, in un ambiente di prova con registrazione e regola IVA ordinaria già configurate, usa il **15 dicembre 2026** come data fiscale; indica beni mobili ordinari, merce nazionale o unionale, ubicazione, partenza, destinazione e stabilimento rilevante in Italia, conferma il territorio IVA ordinario e dichiara che non ci sono trattamenti speciali. Indica che **Trasporti Demo** agisce come soggetto passivo. Se la regola di prova restituisce il **22%**, vedrai **63,00 EUR** di imponibile, **13,86 EUR** di imposta e **76,86 EUR** di totale lordo. Non digitare l’aliquota nel simulatore. Nessuna delle due prove salva un documento o modifica listini e condizioni.
+
+## 12. Risolvere i problemi più comuni
 
 | Situazione | Cosa fare |
 |---|---|

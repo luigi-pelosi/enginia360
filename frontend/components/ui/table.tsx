@@ -76,7 +76,7 @@ function TableHead({ className, kind = "text", ...props }: React.ComponentProps<
         "h-10 px-2 align-middle font-medium whitespace-nowrap text-foreground [&>[role=checkbox]]:translate-y-[2px]",
         kind === "text" && "[&:has([role=checkbox])]:pr-0",
         className,
-        kind === "text" ? "text-left" : "text-center"
+        kind === "number" ? "text-right" : kind === "text" ? "text-left" : "text-center"
       )}
     />
   )

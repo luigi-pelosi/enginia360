@@ -28,6 +28,8 @@ export function catalogHarness(resource='catalog-types',handler:(path:string,met
   if(name==='@/lib/tax-profiles')return taxProfiles;
   if(name==='@/lib/company-tax')return companyTax;
   if(name==='@/lib/catalog')return helpers;
+  if(name==='@/lib/pricing')return load('../lib/pricing.ts');
+  if(name==='@/lib/pricing-items')return load('../lib/pricing-items.ts');
   if(name==='@/lib/api')return{ApiError:CatalogApiError,api:async(path:string,method='GET',body:any)=>{calls.push({path,method,body});if(path==='/session')return handler(path,method,body)??session;return handler(path,method,body);}};
   if(name.startsWith('@/components/ui/'))return new Proxy({},{get:(_,key)=>{const component=(props:any)=>React.createElement('div',props);Object.defineProperty(component,'name',{value:String(key)});return component;}});
   if(name==='@/components/catalog-workspace')return component;

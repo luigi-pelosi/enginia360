@@ -3,6 +3,7 @@ import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {useTranslations} from 'next-intl';
 import {Eye, Pencil, Plus, RefreshCw, CalendarPlus, Power, Trash2, Download} from 'lucide-react';
 import {api, ApiError} from '@/lib/api';
+import {AuditChangeDetails, type AuditChange} from '@/components/audit-change-details';
 import {TaxClassifications} from '@/components/tax-classifications';
 import {TaxRegimes} from '@/components/tax-regimes';
 import {TaxRules} from '@/components/tax-rules';
@@ -26,6 +27,40 @@ import {Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter} from '@/
 type Page<T>={items:T[];total:number;page:number;pageSize:number};
 type Audit={id:string;action:string;created_at:string;actor_id:string|null;details:unknown};
 type Nature=TaxNature & {country_iso_code?:string;valid_from?:string;valid_to?:string|null;scheme?:string};
+const auditObject=(value:unknown):Record<string,unknown>|undefined=>value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:undefined;
+function auditVersion(value:unknown) {
+  const row=auditObject(value);
+  if(!row)return value===null?null:undefined;
+  const result:Record<string,unknown>={};
+  for(const key of ['rate','treatment','valid_from','valid_to','legal_reference'])if(Object.hasOwn(row,key))result[key]=row[key];
+  if(Object.hasOwn(row,'tax_nature_code')||Object.hasOwn(row,'tax_nature_code_id'))result.nature=row.tax_nature_code??(row.tax_nature_code_id===null?null:undefined);
+  return result;
+}
+function taxAuditDiff(action:string,value:unknown):AuditChange[]|null {
+  const event=auditObject(value),before=auditObject(event?.before),after=auditObject(event?.after);
+  const creation=(action==='create'||action==='install_template')&&event?.before===null;
+  if(!after||(!before&&!creation))return null;
+  const changes:AuditChange[]=[];
+  const add=(field:string,before:unknown,after:unknown)=>{
+    if(JSON.stringify(before)!==JSON.stringify(after))changes.push({field,before,after});
+  };
+  const fields={code:'code',name:'name',description:'description',version:'revision',is_active:'status',tax_type_code:'type',country_iso_code:'country'};
+  for(const [key,field] of Object.entries(fields)) {
+    if(Object.hasOwn(after,key)||(before&&Object.hasOwn(before,key)))add(field,creation?null:before?.[key],after[key]);
+  }
+  if(creation&&Array.isArray(after.versions))for(const item of after.versions) {
+    const version=auditObject(item);
+    if(typeof version?.valid_from==='string')add(`versions:${version.valid_from}`,null,auditVersion(version));
+  }
+  if(action==='schedule') {
+    const predecessor=auditObject(after.predecessor);
+    if(predecessor)add(`versions:${predecessor.valid_from??''}`,auditVersion(before?.predecessor),auditVersion(predecessor));
+    const next=auditObject(after.fiscalVersion);
+    // Older schedule events only recorded the inserted version on the after side.
+    if(next)add(`versions:${next.valid_from??''}`,auditVersion(before?.fiscalVersion??null),auditVersion(next));
+  }
+  return changes;
+}
 export function resetTaxRecovery(session:Session,tenant:string) {
   try {const effectiveTenant=session.isSuperAdmin?tenant:session.tenantId||'';const key=taxKey(session.id,effectiveTenant);resetTaxState(sessionStorage,key);resetClassificationState(sessionStorage,key);clearTaxRegimeDraft(sessionStorage,session.id,effectiveTenant);resetTaxRuleRecovery(sessionStorage,session.id,effectiveTenant);resetTaxSimulatorRecovery(sessionStorage,session.id,effectiveTenant);}catch { /* Non eliminare comandi di esito incerto. */ }
 }
@@ -35,7 +70,7 @@ function recovery(key:string,initialSection?:string):TaxState {
   return state;
 }
 export function TaxManagement({session,tenantId,initialSection,scope,onError,heading}:{session:Session;tenantId:string;initialSection?:string;scope:(path:string)=>string;onError:(e:unknown)=>string;heading:ReactNode}) {
-  const t=useTranslations('tax'),a=useTranslations('app'),r=useTranslations('resources');
+  const t=useTranslations('tax'),a=useTranslations('app'),r=useTranslations('resources'),commonStatus=useTranslations('pricing');
   const tenant=session.isSuperAdmin?tenantId:session.tenantId||'',key=taxKey(session.id,tenant);
   const [state,setState]=useState<TaxState>(()=>recovery(key,initialSection));
   const [identity,setIdentity]=useState(session),[codes,setCodes]=useState<TaxCode[]>([]),[types,setTypes]=useState<TaxType[]>([]),[natures,setNatures]=useState<Nature[]>([]),[countries,setCountries]=useState<TaxCountry[]>([]),[total,setTotal]=useState(0);
@@ -83,6 +118,7 @@ export function TaxManagement({session,tenantId,initialSection,scope,onError,hea
       const params=new URLSearchParams({page:String(state.page),pageSize:'25',search:state.search});
       if(state.date && taxDateValid(state.date) && section!=='tax-types')params.set('date',state.date);
       if(state.country && section!=='tax-types')params.set('country_id',state.country);
+      if(state.status && section!=='tax-nature-codes')params.set('is_active',state.status);
       const endpoint=section==='tax-codes'?'codes':section==='tax-types'?'types':'nature-codes';
       const result=await api<Page<TaxCode & TaxType & Nature>>(url(`/${endpoint}?${params}`),'GET',undefined,{signal:controller.signal});
       if(!alive)return;
@@ -100,7 +136,7 @@ export function TaxManagement({session,tenantId,initialSection,scope,onError,hea
       if(alive){restored.current=true;setVerified(true);}
     })().catch(e=>{if(alive)fail(e);}).finally(()=>{if(alive)setLoading(false);});
     return()=>{alive=false;controller.abort();};
-  },[key,tenant,section,state.search,state.page,state.date,state.country,scope,revision]);
+  },[key,tenant,section,state.search,state.page,state.date,state.country,state.status,scope,revision]);
   // Lookup del dominio fiscale: nessun permesso countries.read e nessuna CRUD generica.
   useEffect(()=>{
     if(!codeRead||specialized)return;
@@ -221,7 +257,7 @@ export function TaxManagement({session,tenantId,initialSection,scope,onError,hea
     try {sessionStorage.removeItem(key+':pending');setPending(null);setReview(null);change({editor:null,versionDraft:null,transition:null,installDate:null});setStale(false);setRevision(v=>v+1);}catch(e){fail(e);}
   }
   const stableId=(id:string)=>(({'tax-country':'tax-country_id','tax-type':'tax-tax_type_id','tax-version-rate':'tax-rate','tax-nature':'tax-tax_nature_code_id','tax-valid-from':'tax-valid_from','tax-valid-to':'tax-valid_to','tax-legal':'tax-legal_reference'} as Record<string,string>)[id]||id);
-  const select=(id:string,value:string,choices:{value:string;label:string}[],onChange:(v:string)=>void,optional=false,off=false)=><Select value={value||'__none__'} disabled={off||busy} onValueChange={v=>onChange(v==='__none__'?'':v)}><SelectTrigger id={stableId(id)} className="w-full"><SelectValue/></SelectTrigger><SelectContent>{(optional||!value)&&<SelectItem value="__none__">{a('none')}</SelectItem>}{choices.map(x=><SelectItem key={x.value} value={x.value}>{x.label}</SelectItem>)}</SelectContent></Select>;
+  const select=(id:string,value:string,choices:{value:string;label:string}[],onChange:(v:string)=>void,optional=false,off=false,emptyLabel=a('none'))=><Select value={value||'__none__'} disabled={off||busy} onValueChange={v=>onChange(v==='__none__'?'':v)}><SelectTrigger id={stableId(id)} className="w-full"><SelectValue/></SelectTrigger><SelectContent>{(optional||!value)&&<SelectItem value="__none__">{emptyLabel}</SelectItem>}{choices.map(x=><SelectItem key={x.value} value={x.value}>{x.label}</SelectItem>)}</SelectContent></Select>;
   const status=(active:boolean)=><Badge variant={active?'default':'secondary'}>{t(active?'active':'inactive')}</Badge>;
   const icon=(label:string,Icon:typeof Eye,onClick:()=>void,off=false)=><Button type="button" variant="ghost" size="icon" className="size-8" aria-label={label} title={label} onClick={onClick} disabled={off||busy}><Icon className="size-4" aria-hidden="true"/></Button>;
   const input=(id:string,label:string,value:string,onChange:(v:string)=>void,required=false,off=false,type='text',maxLength?:number)=><div className="space-y-2"><Label htmlFor={stableId(id)} required={required}>{label}</Label><Input id={stableId(id)} value={value} type={type} maxLength={maxLength} required={required} disabled={off||busy} onChange={e=>onChange(e.target.value)}/></div>;
@@ -231,7 +267,7 @@ export function TaxManagement({session,tenantId,initialSection,scope,onError,hea
   const visibleNatures=section==='tax-nature-codes'?natureRows:[];
   const natureCountryOptions=[...new Map(visibleNatures.map(n=>[n.country_id,{value:n.country_id,label:n.country_iso_code||'—'}])).values()];
   const fiscalTable=(versions:TaxVersion[],staged=false)=><div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>{t('valid_from')}</TableHead><TableHead>{t('valid_to')}</TableHead><TableHead kind="number">{t('rate')}</TableHead><TableHead>{t('treatment')}</TableHead><TableHead>{t('nature')}</TableHead><TableHead>{t('legal_reference')}</TableHead>{staged&&<TableHead kind="actions" className="w-24">{a('actions')}</TableHead>}</TableRow></TableHeader><TableBody>{versions.length?versions.map((v,i)=><TableRow key={v.id||i}><TableCell>{v.valid_from}</TableCell><TableCell>{v.valid_to||'—'}</TableCell><TableCell kind="number">{v.rate}%</TableCell><TableCell>{t(v.treatment)}</TableCell><TableCell>{natureLabel(v)}</TableCell><TableCell className="max-w-64 whitespace-normal">{v.legal_reference||'—'}</TableCell>{staged&&<TableCell kind="actions" className="w-24"><div className="flex justify-center">{icon(a('edit'),Pencil,()=>beginVersion(i),!editable||disabled)}{icon(t('removeVersion'),Trash2,()=>editor&&change({editor:{...editor,versions:editor.versions.filter((_,index)=>index!==i)}}),!editable||disabled)}</div></TableCell>}</TableRow>):<TableRow><TableCell colSpan={staged?7:6} className="text-center">{a('empty')}</TableCell></TableRow>}</TableBody></Table></div>;
-  const navigation=available.map((item,index)=><Button key={item} data-testid={`tax-tab-${item.replace('tax-','')}`} type="button" role="tab" aria-selected={section===item} tabIndex={section===item?0:-1} variant={section===item?'default':'ghost'} disabled={busy} onClick={()=>{change({section:item,search:'',page:1,country:'',editor:null,versionDraft:null});setStale(false);}} onKeyDown={e=>{if(['ArrowRight','ArrowLeft','Home','End'].includes(e.key)){e.preventDefault();const next=e.key==='Home'?0:e.key==='End'?available.length-1:(index+(e.key==='ArrowRight'?1:-1)+available.length)%available.length;change({section:available[next],page:1,search:'',country:'',editor:null,versionDraft:null});e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();}}}>{r(item)}</Button>);
+  const navigation=available.map((item,index)=><Button key={item} data-testid={`tax-tab-${item.replace('tax-','')}`} type="button" role="tab" aria-selected={section===item} tabIndex={section===item?0:-1} variant={section===item?'default':'ghost'} disabled={busy} onClick={()=>{change({section:item,search:'',page:1,country:'',status:'true',editor:null,versionDraft:null});setStale(false);}} onKeyDown={e=>{if(['ArrowRight','ArrowLeft','Home','End'].includes(e.key)){e.preventDefault();const next=e.key==='Home'?0:e.key==='End'?available.length-1:(index+(e.key==='ArrowRight'?1:-1)+available.length)%available.length;change({section:available[next],page:1,search:'',country:'',status:'true',editor:null,versionDraft:null});e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();}}}>{r(item)}</Button>);
   return <div className="space-y-4 min-w-0" data-tax-management>
     <div className="page-heading">{heading}</div>
     {rules?<TaxRules key={key+section} session={session} tenantId={tenantId} scope={scope} onError={onError} navigation={navigation} onBusyChange={setBusy}/>:simulator?<TaxSimulator key={key+section} session={session} tenantId={tenantId} scope={scope} onError={onError} navigation={navigation} onBusyChange={setBusy}/>:regimes?<><div className="flex flex-wrap items-center gap-2 border-b pb-3" role="tablist" aria-label={r('tax-management')}>{navigation}</div><TaxRegimes key={key+section} session={session} tenantId={tenantId} scope={scope} onError={onError}/></>:classification?<TaxClassifications key={key+section} kind={section==='tax-item-classifications'?'item':'partner'} session={session} tenantId={tenantId} scope={scope} onError={onError} navigation={navigation} onBusyChange={setBusy}/>:<>
@@ -244,6 +280,7 @@ export function TaxManagement({session,tenantId,initialSection,scope,onError,hea
     {!tenant?<Card className="p-6">{a('selectTenant')}</Card>:!section?<Card className="p-6">{a('noAccess')}</Card>:<Card className="gap-0 overflow-hidden py-0">
       <div className="flex items-start gap-2 border-b"><div className="min-w-0 flex-1"><FilterBar id="tax-filters" expanded={state.filtersExpanded} onExpandedChange={filtersExpanded=>change({filtersExpanded})} fields={[
         {key:'search',grow:true,minWidth:200,content:input('tax-search',a('search'),state.search,search=>change({search,page:1}),false,false,'text',200)},
+        ...(section==='tax-nature-codes'?[]:[{key:'status',minWidth:150,content:<div className="space-y-2"><Label htmlFor="tax-status-filter">{t('status')}</Label>{select('tax-status-filter',state.status,[{value:'true',label:t('active')},{value:'false',label:t('inactive')}],status=>change({status,page:1}),true,false,commonStatus('allStatuses'))}</div>}]),
         ...(section==='tax-types'?[]:[{key:'date',minWidth:160,content:input('tax-date',t('atDate'),state.date,date=>{if(!date||taxDateValid(date))change({date,page:1});},false,false,'date')}]),
         ...(section==='tax-types'?[]:[{key:'country',minWidth:180,content:<div className="space-y-2"><Label htmlFor="tax-country-filter">{t('country')}</Label>{select('tax-country-filter',state.country,codeRead?countryOptions:natureCountryOptions,country=>change({country,page:1}),true)}</div>}]),
       ]}/></div><div className="flex shrink-0 items-center gap-2 p-4 pt-10"><span className="text-sm tabular-nums">{total}</span>{icon(a('refresh'),RefreshCw,()=>setRevision(v=>v+1),busy)}</div></div>
@@ -257,7 +294,10 @@ export function TaxManagement({session,tenantId,initialSection,scope,onError,hea
       <form id="tax-editor-form" onSubmit={e=>{e.preventDefault();save();}} className="min-w-0" noValidate>
         {state.tab==='general'&&<div role="tabpanel" className="grid gap-4 sm:grid-cols-2">{input('tax-name',t('name'),editor.values.name,v=>field('name',v),true,!editable||disabled,'text',150)}{input('tax-code',t('code'),editor.values.code,v=>field('code',v),true,!editable||disabled||!!editor.id,'text',50)}<div className="space-y-2"><Label htmlFor="tax-tax_type_id" required>{t('type')}</Label>{select('tax-type',editor.values.tax_type_id,types.filter(row=>row.code==='VAT'&&row.is_active||row.id===editor.values.tax_type_id).map(row=>({value:row.id,label:row.name})),v=>field('tax_type_id',v),false,!editable||disabled||!!editor.id)}</div><div className="space-y-2"><Label htmlFor="tax-country_id" required>{t('country')}</Label>{select('tax-country',editor.values.country_id,countryOptions.length?countryOptions:[{value:editor.values.country_id,label:countryCode||'—'}],v=>field('country_id',v),false,!editable||disabled||!!editor.id)}</div><div className="space-y-2 sm:col-span-2"><Label htmlFor="tax-description">{t('description')}</Label><Textarea id="tax-description" value={editor.values.description} maxLength={10000} disabled={!editable||disabled} onChange={e=>field('description',e.target.value)}/></div>{editor.original&&<div className="sm:col-span-2 flex flex-wrap items-center gap-4">{status(editor.original.is_active)}<span className="text-sm">{t('revision')}: {editor.expectedVersion}</span><span className="text-sm">{t('updated_at')}: {editor.original.updated_at}</span></div>}</div>}
         {state.tab==='versions'&&<div role="tabpanel" className="min-w-0 space-y-3"><div className="flex items-center justify-between gap-2"><h3 className="font-medium">{t('versions')}</h3>{((!editor.id&&editable)||editor.id&&can(identity,'tax-codes','schedule')&&editor.original?.is_active)&&<Button id="tax-add-version" type="button" variant="outline" disabled={disabled||!referencesReady||!editor.id&&editor.versions.length>=100} onClick={()=>beginVersion()}><CalendarPlus size={16}/>{t(editor.id?'schedule':'addVersion')}</Button>}</div>{fiscalTable(editor.versions,!editor.id)}{!editor.id&&!editor.versions.length&&<p className="text-sm text-destructive">{t('initialVersionRequired')}</p>}</div>}
-        {state.tab==='audit'&&editor.id&&<div role="tabpanel" className="space-y-3 min-w-0"><div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>{t('created_at')}</TableHead><TableHead>{t('action')}</TableHead><TableHead>{t('actor')}</TableHead><TableHead>{a('details')}</TableHead></TableRow></TableHeader><TableBody>{audit.map(row=><TableRow key={row.id}><TableCell>{row.created_at}</TableCell><TableCell>{t.has('actions.'+row.action)?t('actions.'+row.action):row.action}</TableCell><TableCell>{row.actor_id||'—'}</TableCell><TableCell><details><summary className="cursor-pointer">{a('details')}</summary><pre className="max-h-48 max-w-lg overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(row.details,null,2)}</pre></details></TableCell></TableRow>)}</TableBody></Table></div><div className="pagination"><span>{a('page')} {auditPage} {a('of')} {Math.max(1,Math.ceil(auditTotal/25))}</span><div><Button type="button" variant="outline" disabled={auditPage<=1} onClick={()=>setAuditPage(v=>v-1)}>{a('previous')}</Button><Button type="button" variant="outline" disabled={auditPage*25>=auditTotal} onClick={()=>setAuditPage(v=>v+1)}>{a('next')}</Button></div></div></div>}
+        {state.tab==='audit'&&editor.id&&<div role="tabpanel" className="space-y-3 min-w-0"><div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>{t('created_at')}</TableHead><TableHead>{t('action')}</TableHead><TableHead>{t('actor')}</TableHead><TableHead>{a('details')}</TableHead></TableRow></TableHeader><TableBody>{audit.map(row=><TableRow key={row.id}><TableCell>{row.created_at}</TableCell><TableCell>{t.has('actions.'+row.action)?t('actions.'+row.action):row.action}</TableCell><TableCell>{row.actor_id||'—'}</TableCell><TableCell><AuditChangeDetails changes={taxAuditDiff(row.action,row.details)} fieldLabel={field=>{
+          if(field.startsWith('versions:'))return [t('versions'),field.slice('versions:'.length)].filter(Boolean).join(' · ');
+          return t.has(field)?t(field):'';
+        }} formatValue={(field,value)=>field==='status'&&typeof value==='boolean'?t(value?'active':'inactive'):field==='treatment'&&typeof value==='string'&&t.has(value)?t(value):undefined}/></TableCell></TableRow>)}</TableBody></Table></div><div className="pagination"><span>{a('page')} {auditPage} {a('of')} {Math.max(1,Math.ceil(auditTotal/25))}</span><div><Button type="button" variant="outline" disabled={auditPage<=1} onClick={()=>setAuditPage(v=>v-1)}>{a('previous')}</Button><Button type="button" variant="outline" disabled={auditPage*25>=auditTotal} onClick={()=>setAuditPage(v=>v+1)}>{a('next')}</Button></div></div></div>}
       </form>
       {stale&&current&&<details><summary>{t('authoritative')}</summary><pre className="max-h-48 overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(current,null,2)}</pre></details>}
     </DialogContent></Dialog>}

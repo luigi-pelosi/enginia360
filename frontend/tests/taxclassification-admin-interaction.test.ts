@@ -30,6 +30,7 @@ function harness(saved:any={},handler:(path:string,method:string,body:any)=>any=
   if(name==='@/components/tax-regimes')return {TaxRegimes:()=>null};
   if(name==='@/components/tax-rules')return {TaxRules:()=>null};
   if(name==='@/components/tax-simulator')return {TaxSimulator:()=>null};
+  if(name==='@/components/audit-change-details')return {AuditChangeDetails:()=>null};
   if(name==='@/lib/tax-rules')return {resetTaxRuleRecovery:()=>{},resetTaxSimulatorRecovery:()=>{}};
   if(name==='@/lib/company-tax')return companyTax;
   if(name==='@/components/tax-classifications'){const m={exports:{} as any};runInNewContext(ts.transpileModule(readFileSync(new URL('../components/tax-classifications.tsx',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText,{module:m,exports:m.exports,require:resolve,sessionStorage:{getItem:(k:string)=>storage.get(k)??null,setItem:(k:string,v:string)=>storage.set(k,v),removeItem:(k:string)=>storage.delete(k)},console,AbortController,URLSearchParams});return m.exports;}
@@ -51,6 +52,13 @@ function harness(saved:any={},handler:(path:string,method:string,body:any)=>any=
  async function settle(){for(let i=0;i<40;i++){if(dirty)render();while(effects.length)effects.shift()();await new Promise(resolve=>setImmediate(resolve));if(!dirty&&!effects.length)break;}return tree;}
  return {settle,calls,storage,key,byId:(id:string)=>find(tree,n=>n.props?.id===id),byTest:(id:string)=>find(tree,n=>n.props?.['data-testid']===id),find:(p:any)=>find(tree,p),get state(){return slots[0] as any;},get tree(){return tree;},unmount(){for(const effect of effectSlots)effect?.cleanup?.();}};
 }
+test('both classification lists default to all statuses',async()=>{
+ for(const kind of ['item','partner'] as const){
+  const h=harness({},()=>undefined,{...session,permissions:[`tax-${kind}-classifications.read`]},new Map(),kind);await h.settle();
+  const list=h.calls.find(c=>c.path.startsWith(`/tax/${kind}-classifications?`));
+  assert.equal(new URLSearchParams(list?.path.split('?')[1]).has('is_active'),false);h.unmount();
+ }
+});
 test('classification-only reader uses own contextual lookups and list without phase-one grants',async()=>{
  const h=harness({},()=>undefined,{...session,permissions:['tax-item-classifications.read']});await h.settle();
  assert.ok(h.byId('taxclass-table'));assert.ok(h.calls.some(c=>c.path.startsWith('/tax/classification-lookups?kind=item')));

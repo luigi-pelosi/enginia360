@@ -74,6 +74,14 @@ public static class PaymentMethodsEndpoints
         });
         app.MapGet("/api/companies/{companyId:guid}/payment-methods",async (HttpContext ctx,AppDb db,Guid companyId)=> {
             var tenant=await PaymentAccess.Gate(ctx,db,companyId,"payment-methods.read");
+            if(PaymentListQuery.Parse(ctx) is { } list) {
+                var values=list.Values(tenant,companyId);
+                var total=(long)(await db.Scalar("SELECT count(*) FROM masterdata.payment_methods p WHERE "+PaymentListQuery.Where,values))!;
+                var pageItems=new List<Method>();
+                await using var command=await db.Command(Select+" p WHERE "+PaymentListQuery.Where+" ORDER BY sort_order,lower(code),id LIMIT @size OFFSET @offset", list.PageValues(values));
+                await using var reader=await command.ExecuteReaderAsync();while(await reader.ReadAsync())pageItems.Add(ReadRow(reader));
+                return Results.Ok(new {items=pageItems,total,page=list.Page,pageSize=list.PageSize});
+            }
             var items=new List<Method>();await using var cmd=await db.Command(Select+" WHERE tenant_id=@t AND company_id=@c ORDER BY sort_order,lower(code),id",("t",tenant),("c",companyId));
             await using var rows=await cmd.ExecuteReaderAsync();while(await rows.ReadAsync())items.Add(ReadRow(rows));return Results.Ok(new {items});
         });

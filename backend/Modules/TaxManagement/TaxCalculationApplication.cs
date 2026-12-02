@@ -11,7 +11,11 @@ public sealed record TaxCalculationApplicationOutcome(TaxCalculationResult? Resu
 public static class TaxCalculationApplication
 {
     public static async Task<TaxCalculationApplicationOutcome> Calculate(HttpContext ctx, AppDb db,
-        Guid tenant, TaxCalculationInputRequest input, bool simulation)
+        Guid tenant, TaxCalculationInputRequest input, bool simulation) =>
+        await Calculate(ctx, db, tenant, input, simulation, allowZeroPrice: false);
+
+    internal static async Task<TaxCalculationApplicationOutcome> Calculate(HttpContext ctx, AppDb db,
+        Guid tenant, TaxCalculationInputRequest input, bool simulation, bool allowZeroPrice)
     {
         var permission = "tax-calculation." + (simulation ? "simulate" : "calculate");
         await TaxRuleReferences.Action(ctx, db, tenant, input.CompanyId, permission);
@@ -44,7 +48,7 @@ public static class TaxCalculationApplication
         var request = new TaxCalculationRequest(tenant, input.CompanyId, input.Currency,
             input.OperationType, input.Direction, snapshots.AsReadOnly(), input.DocumentAdjustments,
             resolvedPolicy.Policy);
-        return new(TaxCalculationEngine.Calculate(request), null, null);
+        return new(TaxCalculationEngine.Calculate(request, allowZeroPrice), null, null);
     }
 
     /// <summary>

@@ -1,6 +1,6 @@
 # Enginia360 — Foundation
 
-Riferimento tecnico generale e regole di sviluppo della foundation. Specifiche di dominio: [Business Partner](masterdata_business_partner.md), [Catalogo](masterdata_catalog.md), [TaxManagement](taxmanagement.md). Per le attività quotidiane: [Manuale utente](manuale-utente.md).
+Riferimento tecnico generale e regole di sviluppo della foundation. Specifiche di dominio: [Business Partner](masterdata_business_partner.md), [Catalogo](masterdata_catalog.md), [TaxManagement](taxmanagement.md), [Pricing](pricing.md). Per le attività quotidiane: [Manuale utente](manuale-utente.md).
 
 ## Indice
 
@@ -36,6 +36,7 @@ La progettazione segue DDD pragmatico, API-first, modularità, riuso e interoper
 - Pagamenti: metodi, condizioni rateali, simulazione delle scadenze e default aziendali e per ruolo Business Partner.
 - Catalogo: identità tenant-wide di articoli/servizi, unità e conversioni, categorie, tipologie, marchi, identificativi, confezioni e dati fisici; configurazioni autonome di utilizzo per azienda e quattro numerazioni sul nucleo condiviso.
 - TaxManagement Fasi 1–5: codici/versioni, classificazioni e profili articolo/BP, fiscalità aziendale, regole e determinazione italiana ordinaria, calcolo multi-riga EUR con rettifiche e arrotondamenti; senza persistenza documentale.
+- [Pricing Fasi 1–6](pricing.md): listini, prezzi articolo, politiche, assegnazioni, determinazione e calcolo commerciale con integrazione fiscale.
 
 Sono esclusi i processi operativi successivi: documenti, ordini, commesse, movimentazione e valorizzazione di magazzino, incassi e pagamenti effettivi, fatturazione e contabilità. Non sono introdotti identity provider esterni, intercompany, organizzazioni predefinite o dati dimostrativi automatici.
 
@@ -160,7 +161,7 @@ User → Group → Role → Permission
 
 Si uniscono le concessioni attive. Nessun permesso diretto utente, deny, gruppo annidato o gerarchia di ruoli. Ruoli, gruppi e catalogo permessi appartengono al tenant. Per le operazioni `business-partner-companies.*`, `catalog-item-companies.*` e `company-tax-configurations.*`, l'ambito è aziendale: il ruolo che concede l'operazione deve contenere anche l'azienda in `role_company`. Regole fiscali aziendali, determinazione e calcolo richiedono a loro volta azione e azienda nello stesso ruolo, secondo il [contratto fiscale](taxmanagement.md#7-api-e-permessi); le regole condivise mantengono l'autorità tenant. Gli altri permessi tenant esistenti mantengono il loro ambito; l'elenco aziende non attribuisce automaticamente diritti ad altri moduli o sedi.
 
-Il catalogo sorgente è finito, readonly e contiene **147 operazioni**, incluse Pagamenti, Catalogo multi-company e TaxManagement Fasi 1–5; `catalog-types.delete` abilita l'eliminazione delle sole tipologie senza articoli collegati. Materializzare definizioni non assegna grant; il catalogo sorgente non attesta da solo un upgrade del database.
+Il catalogo sorgente è finito e in sola lettura; include Pagamenti, Catalogo multi-company, TaxManagement Fasi 1–5 e Pricing Fasi 1–6. `catalog-types.delete` abilita l'eliminazione delle sole tipologie senza articoli collegati. Materializzare definizioni non assegna grant; il catalogo sorgente non attesta da solo un upgrade del database.
 
 | Risorse | Operazioni |
 |---|---|
@@ -193,6 +194,10 @@ Il catalogo sorgente è finito, readonly e contiene **147 operazioni**, incluse 
 | `tax-rules` | `read`, `create`, `update`, `validate`, `publish`, `withdraw`, `install_templates` |
 | `tax-determination` | `read`, `simulate`, `determine` |
 | `tax-calculation` | `read`, `simulate`, `calculate` |
+| `pricing.price_lists` | `read`, `create`, `update`, `activate`, `deactivate`, `archive` |
+| `pricing.settings` | `read`, `update` |
+| `pricing.price_list_items` | `read`, `create`, `update`, `delete` |
+| `pricing.price_versions` | `publish`, `close`, `cancel` |
 
 Creare un tenant materializza il catalogo, **non ruoli o grant impliciti**. Codici sconosciuti, legacy non di sistema e vecchi `.write` non concedono autorità. `tenants` è esclusivo del globale; Nazioni/Città hanno policy globali dedicate, fuori dal catalogo tenant.
 
@@ -210,7 +215,7 @@ Policy e handler ASP.NET Core applicano default deny. Identità, stamp, stato te
 
 ## 4. Database e installazione
 
-Unico ingresso di installazione: [`database/foundation.sql`](../database/foundation.sql), con cinque inclusioni dirette: [`masterdata_business_partner.sql`](../database/masterdata_business_partner.sql), [`masterdata_payments.sql`](../database/masterdata_payments.sql), [`masterdata_catalog.sql`](../database/masterdata_catalog.sql), [`seeds/countries.sql`](../database/seeds/countries.sql) e [`taxmanagement.sql`](../database/taxmanagement.sql). Numbering condiviso appartiene a `foundation`; Catalogo e TaxManagement hanno ciascuno una sola definizione finale, senza catene incrementali. La tabella unità resta `masterdata.catalog_unit_of_measure` anche quando definita fra i prerequisiti. Non applicare la baseline a dati esistenti.
+Unico ingresso di installazione: [`database/foundation.sql`](../database/foundation.sql). Include nell'ordine Business Partner, Pagamenti, Catalogo, seed Nazioni, TaxManagement e la definizione finale [`database/pricing.sql`](../database/pricing.sql). Il loader SQL accetta solo questa sequenza. Numbering condiviso appartiene a `foundation`; la tabella unità resta `masterdata.catalog_unit_of_measure` anche quando definita fra i prerequisiti. Non applicare la baseline a dati esistenti: consultare le [indicazioni di aggiornamento Pricing](pricing.md#installazione-e-verifiche).
 
 | Area | Tabelle |
 |---|---|
@@ -234,8 +239,13 @@ Unico ingresso di installazione: [`database/foundation.sql`](../database/foundat
 | Classificazioni fiscali (`taxmanagement`) | `item_tax_classifications`, `partner_tax_classifications`, `item_tax_profiles`, `partner_tax_profiles` |
 | Fiscalità aziendale (`taxmanagement`) | `tax_regimes`, `company_tax_configurations`, `company_tax_registrations`, `company_tax_regime_profiles` |
 | Determinazione fiscale (`taxmanagement`) | `tax_rules`, `tax_rule_versions`, `tax_rule_conditions` |
+| Listini e configurazione aziendale (`pricing`) | `price_lists`, `company_pricing_settings` |
+| Articoli di listino (`pricing`) | `price_list_items`, `price_list_item_versions`, `price_list_item_tiers`, `price_list_item_audit_events` |
+| Politiche e condizioni (`pricing`) | `pricing_policies`, `pricing_condition_groups`, `pricing_conditions`, `pricing_condition_versions`, `pricing_condition_criteria`, `pricing_policy_audit_events` |
+| Assegnazioni (`pricing`) | `price_list_assignments`, `pricing_policy_assignments`, `pricing_assignment_audit_events` |
+| Classificazioni commerciali | Codici testuali in `masterdata.catalog_item`, `pricing.pricing_condition_criteria` e `pricing.price_list_item_versions` |
 
-**65 tabelle nella baseline sorgente: 26 in `foundation`, 23 in `masterdata`, 16 in `taxmanagement`.** Il consolidamento rappresenta lo stato finale delle cinque fasi fiscali, non una nuova procedura di upgrade. Le altre aree della tabella sopra rimangono in `foundation`. Tenant, utenti, BP, serie, marchi, articoli e associazioni aziendali non sono precaricati dall'SQL; i cataloghi globali Nazioni, Valute e FatturaPA hanno i rispettivi dati iniziali, senza città automatiche. TaxManagement include tipologie, nature italiane e regimi supportati IT/DE/FR, senza creare codici, classificazioni, profili, configurazioni o regole tenant automaticamente. La creazione applicativa di un tenant materializza permessi senza grant e inizializza 11 unità e le tipologie Merce/Servizio, senza categorie o confezioni specifiche. Date tecniche e aggiornamento di `updated_at`, dove presenti, sono gestiti dal database; associazioni, FK, unicità e trigger fanno parte dello schema. Il runtime riceve USAGE sui tre schemi senza CREATE e non ha DELETE su BP, rapporti commerciali/ruoli, unità Catalogo, articoli, marchi, configurazioni aziendali, serie, contatori o tabelle TaxManagement; le tipologie Catalogo inutilizzate sono eliminabili con permesso dedicato e il registro codici è append-only. Gli accessi aziendali `role_company` sono invece sostituibili per revocare l'autorità. I guard di dominio appartengono allo schema responsabile; il trigger timestamp riusa la funzione condivisa `foundation.set_updated_at`.
+**80 tabelle nella baseline sorgente: 26 in `foundation`, 23 in `masterdata`, 16 in `taxmanagement`, 15 in `pricing`.** Tenant, utenti, BP, serie, marchi, articoli, listini e associazioni aziendali non sono precaricati dall'SQL. I cataloghi globali Nazioni, Valute e FatturaPA hanno i rispettivi dati iniziali, senza città automatiche. TaxManagement include tipologie, nature italiane e regimi supportati IT/DE/FR, senza configurazioni tenant automatiche. La creazione applicativa di un tenant materializza permessi senza grant e inizializza 11 unità e le tipologie Merce/Servizio, senza categorie o confezioni specifiche. Il runtime ha USAGE sui quattro schemi, non CREATE. I listini e le versioni di prezzo già pubblicate non si eliminano; la rimozione degli articoli mai pubblicati è un'azione protetta. Le tipologie Catalogo inutilizzate sono eliminabili con permesso dedicato e il registro codici è append-only. Gli accessi aziendali `role_company` sono sostituibili per revocare l'autorità. I guard di dominio appartengono allo schema responsabile; il trigger timestamp riusa `foundation.set_updated_at`.
 
 La sola eccezione fiscale al divieto di DELETE del runtime riguarda `tax_rule_conditions`: la sostituzione controllata di condizioni Draft è consentita, mentre i guard impediscono modifiche e cancellazioni sulle versioni pubblicate o ritirate. Radici e versioni delle regole non sono eliminabili.
 
@@ -360,6 +370,7 @@ Contratti di anagrafica, collezioni, numerazione, rapporti commerciali e accessi
 - Body 64 KiB, salvo i soli POST `/api/tax/calculations` e `/api/tax/calculations/simulate` a 1 MiB; profondità JSON 32, pagina massimo 100, ricerca massimo 200 caratteri. SQL parametrico e identificatori da whitelist.
 - Advisory lock `3607902026` serializza controllo autorizzazioni e mutazioni amministrative. È una scelta conservativa, non una garanzia di alto throughput.
 - Risposte protette trattenute fino al commit. Audit minimizzato prima/dopo e associazioni, mai password, hash, stamp o chiavi. Fallimento audit annulla la mutazione; storia non riscritta.
+- **Audit leggibili:** nelle viste autorizzate mostrare l'azione in chiaro, nome e cognome dell'autore e i riferimenti di business dell'entità (ad esempio codice e nome dell'articolo). Gli ID tecnici restano riferimenti interni, non etichette. Conservare le informazioni minime necessarie per leggere lo storico anche dopo cancellazioni o rinomine. Per gli eventi storici non risolvibili, indicare che il dato non è disponibile senza alterare l'evento.
 - File segreti `0600`, directory private `0700`; niente environment completi, connessioni o segreti nei log, nel repository o nel bundle frontend.
 
 ## 8. Geografia e import
@@ -519,12 +530,19 @@ Dopo il refactoring: manifest sorgenti prima della build, publish reale, candida
    Eccezione autorizzata Business Partner: codice obbligatorio e immutabile, automatico o manuale secondo la configurazione Numbering dedicata.
    Eccezione autorizzata Catalogo: codice/simbolo obbligatorio per le unità di misura; codice articolo obbligatorio, automatico o manuale e immutabile dalla prima attivazione. Il codice articolo inserito o modificato manualmente ammette esclusivamente lettere ASCII A–Z/a–z e cifre 0–9, massimo 40 caratteri, senza spazi, accenti, simboli o normalizzazioni automatiche. Gli articoli sospesi mai attivati in modalità manuale possono cambiarlo, senza liberare i codici precedenti. Categorie, tipologie e marchi conservano il codice facoltativo.
    Eccezione autorizzata TaxManagement: codici del trattamento e delle classificazioni obbligatori e stabili, univoci per tenant, giurisdizione e tipologia; la classificazione non identifica un'aliquota.
+   Eccezione autorizzata Pricing: codice listino obbligatorio e univoco per azienda, inserito manualmente dopo il Nome.
 9. **Integrazioni esterne:** segreti in impostazioni e schermate dedicate autorizzate, cifrati nel DB; non in file root/bundle, risposte API o audit/log. `integrations.` riservato ed escluso dalla CRUD generica.
 10. **Select con ricerca in tempo reale**, salvo richiesta esplicita diversa; comportamento condiviso anche su cataloghi brevi, etichette localizzate e tastiera.
+    **Regola trasversale per le entità ad alto volume:** liste, selettori e autocompletamenti devono eseguire la ricerca in tempo reale lato server durante la digitazione, senza precaricare né filtrare l'intero insieme nel browser. Per ogni richiesta il server applica i permessi effettivi e il perimetro autorizzato (tenant e, ove applicabile, azienda) prima di calcolare risultati, suggerimenti o eventuali conteggi. Limitare e paginare i risultati, annullare le richieste superate e verificare query e indici su volumi rappresentativi.
+    Usare i componenti shadcn/ui condivisi per la ricerca; per la selezione con suggerimenti remoti, usare Command o Combobox con filtro client disattivato e navigazione da tastiera.
+    Mostrare il valore selezionato dentro il campo, mai in un riepilogo sottostante. Mostrare i risultati in un popup ancorato al campo e, nelle combobox facoltative, offrire la rimozione della scelta con la X dentro il campo.
 11. **Messaggi specifici e precisi:** avvisi, errori e informazioni indicano l'operazione o il controllo effettivo, il campo e la riga interessati quando noti, e l'azione utile. Non sostituire una causa conosciuta con un messaggio generico né esporre dettagli SQL, dati riservati o cause non verificate. Se indistinguibili, indicare tutti i campi rilevanti. Non distinguere username inesistente/password errata né rivelare stato prima della password corretta.
 12. **Geografia coerente in tutti i CRUD:** ogni form con campi geografici riusa controlli e comportamento condivisi di autocompletamento e selezione nazione. Ricerca nel catalogo locale, soglia/debounce, tastiera, annullamento delle risposte obsolete e compilazione manuale sono uniformi. I permessi appartengono al CRUD chiamante, mai a un'altra anagrafica. La selezione modifica soltanto la bozza e l'indirizzo interessato; le strade rimangono manuali in assenza di stradario. I cataloghi Nazioni/Città sono la fonte dei suggerimenti, non un servizio esterno.
 
 13. **Permessi coerenti con le rotte:** catalogo e selettore dei ruoli seguono la gerarchia completa della navigazione, usando gli stessi metadati dei percorsi. I nodi intermedi raggruppano i permessi discendenti, senza introdurre permessi impliciti o ereditarietà delle autorizzazioni. Codici e assegnazioni restano indipendenti dalla presentazione dell'albero.
+    Il breadcrumb segue una sola gerarchia; l'azione di ritorno porta esclusivamente al livello padre immediato, senza affiancarle un salto a un altro livello.
+
+    Le azioni di aggiornamento della vista usano l'icona condivisa di refresh con nome accessibile localizzato, senza etichetta visibile per esteso.
 
 14. **Persistenza delle tabelle contestuali/correlate:** sull'entità principale già salvata, le azioni confermate sulle righe sono effettive e persistono senza richiedere anche il Salva generale. Non salvano implicitamente la bozza dei dati principali. Prima della creazione del padre, le righe restano locali e vengono registrate insieme al primo salvataggio.
 
@@ -540,8 +558,21 @@ Dopo il refactoring: manifest sorgenti prima della build, publish reale, candida
 
 20. **Filtri compatti e adattivi:** preferire una sola riga, con etichette brevi e comprensibili. Se lo spazio non basta, mantenere la ricerca e i primi filtri sulla riga principale e porre in fondo un pulsante con icona filtri che espande un accordion sottostante con gli altri controlli. Dimensionamento sulla larghezza disponibile, non su un numero fisso di campi. Nascondere un controllo non azzera né disattiva il suo filtro; niente duplicazioni dei controlli o perdita delle selezioni al ridimensionamento.
 
-21. **Allineamento delle tabelle:** celle testuali e relative intestazioni a sinistra; valori numerici, economici e importi in valuta a destra con intestazioni centrate; badge, icone e azioni centrati nelle celle e nelle intestazioni. Usare il tipo semantico delle colonne nei componenti condivisi, senza dedurlo dal contenuto occasionale. I codici identificativi restano testi anche quando composti da cifre.
+21. **Allineamento delle tabelle:** celle testuali e relative intestazioni a sinistra; valori numerici, economici e importi in valuta a destra, comprese le loro intestazioni; badge, icone e azioni centrati nelle celle e nelle intestazioni. Usare il tipo semantico delle colonne nei componenti condivisi, senza dedurlo dal contenuto occasionale. I codici identificativi restano testi anche quando composti da cifre.
 
 22. **Etichette di salvataggio:** i pulsanti che eseguono un salvataggio usano la traduzione condivisa `app.save`: «Salva» in italiano, «Save» in inglese, anche nelle conferme di salvataggio. Non cambiare le operazioni sottostanti; descrivere effetti aggiuntivi e irreversibili nel contesto o nella conferma. Restano distinte le azioni diverse dal salvataggio, i testi informativi e lo stato di caricamento.
+
+23. **Etichette di quantità:** nei campi e nelle intestazioni usare «Q.tà» in italiano e «Q.ty» in inglese, anche nelle etichette composte. Nei testi esplicativi mantenere la parola per esteso.
+
+24. **Audit parlante con valori prima e dopo:** per ogni mutazione auditata, registrare autore, data e ora, azione, elemento con riferimento di business leggibile e l'insieme dei campi e delle relazioni effettivamente modificati, con il valore precedente e quello successivo. Usare lo stato persistito, non il solo payload ricevuto. In creazione manca lo stato precedente; in eliminazione manca quello successivo. Distinguere l'assenza del valore da un dato storico non disponibile.
+    Ogni vista di audit autorizzata rende consultabile il confronto, con nomi dei campi e riferimenti leggibili. La mutazione e il suo evento sono atomici; lo storico resta immutabile. Registrare solo i dati necessari e mai password, hash, token o chiavi; rispettare i permessi e il perimetro di tenant e, ove applicabile, azienda. Non ricostruire valori storici mancanti a partire dallo stato corrente.
+
+25. **Filtro Stato nelle liste:** ogni lista di entità con stato del record offre un filtro **Stato**, inizializzato su **Tutti gli stati**, con la possibilità di selezionare uno stato specifico. Non introdurre nuovi stati solo per il filtro. Applicare il filtro sul server prima di conteggi e paginazione, nel perimetro autorizzato. Conservare la selezione al refresh e ripristinare **Tutti gli stati** all'apertura dal menu. Il filtro non modifica le regole di ammissibilità delle operazioni.
+
+26. **Azioni compatte:** nei modali e negli spazi ristretti rappresentare le azioni comuni di aggiunta, rimozione, modifica e visualizzazione con icone coerenti, senza etichetta visibile. Ogni pulsante mantiene nome accessibile e descrizione localizzati; salvaguardare conferme e permessi esistenti.
+
+27. **Eccezione Pricing ai modali CRUD:** creazione, dettaglio e modifica di listini e politiche commerciali si aprono in pagine dedicate, al posto dell'elenco, con ritorno all'elenco e layout applicativo condiviso. Gli editor delle righe figlie e le conferme di cambio stato restano contestuali.
+
+28. **Pubblicazione al salvataggio:** nei form di inserimento e modifica che salvano un elemento pubblicabile da bozza, **Salva** apre una conferma con **Salva come bozza**, **Salva e pubblica** e **Annulla**. Annullare torna al form senza scrivere. Pubblicare richiede una scelta esplicita, il permesso dedicato e i vincoli del dominio; non vale per la semplice attivazione. Se il salvataggio riesce ma la pubblicazione viene rifiutata, informare l'utente che la bozza è stata salvata; non ripetere automaticamente un comando dall'esito incerto.
 
 UI professionale: niente testi su agente, proprietario, prototipo, tecnologia o scelte implementative; niente help text tecnico permanente. Azioni tabellari centrate in colonna di larghezza fissa; preferire icone con nome accessibile e descrizione al passaggio del mouse. Le azioni della videata restano allineate a destra sulla barra dei tab. Un solo Salva per anagrafica e associazioni, salvo le operazioni autonome delle tabelle correlate già persistibili descritte sopra. Permessi a domini/risorse/operazioni, ricerca bilingue e checkbox parziali: filtrare o collassare non perde selezioni, la selezione di un ramo include anche foglie nascoste. Nessun dato demo persistente.

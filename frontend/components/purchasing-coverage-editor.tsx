@@ -1,4 +1,5 @@
 "use client";
+import {Plus, Trash2} from "lucide-react";
 import {useState} from "react";
 import {useTranslations} from "next-intl";
 import {Button} from "@/components/ui/button";
@@ -38,10 +39,10 @@ export function PurchasingCoverageEditor({draft, editable, loading, busy, onChan
           <SelectTrigger aria-label={f("company_id")} className="min-w-0 flex-1"><SelectValue placeholder={f("company_id")} /></SelectTrigger>
           <SelectContent>{available.map(company => <SelectItem key={company.id} value={company.id}>{label(company)}</SelectItem>)}</SelectContent>
         </Select>
-        <Button type="button" variant="outline" disabled={disabled || !available.some(company => company.id === companyId)} onClick={() => {
+        <Button type="button" variant="outline" size="icon" aria-label={`${t("add")} ${f("company_id")}`} title={`${t("add")} ${f("company_id")}`} disabled={disabled || !available.some(company => company.id === companyId)} onClick={() => {
           if (disabled || !available.some(company => company.id === companyId)) return;
           change([...draft.coverage, {companyId, siteScope: "", siteIds: []}]); setCompanyId("");
-        }}>{t("add")}</Button>
+        }}><Plus size={16} aria-hidden /></Button>
       </div>
       {draft.coverage.map(entry => {
         const company = draft.companies.find(row => row.id === entry.companyId);
@@ -49,7 +50,7 @@ export function PurchasingCoverageEditor({draft, editable, loading, busy, onChan
         const missing = entry.siteIds.filter(id => !draft.sites.some(site => site.id === id)).map(id => ({id}));
         return <div key={entry.companyId} data-coverage-company={entry.companyId} className="grid gap-3 rounded-md border p-3">
           <div className="flex items-center justify-between gap-2"><strong className="text-sm">{company ? label(company) : entry.companyId}</strong>
-            <Button type="button" variant="ghost" size="sm" disabled={disabled} aria-label={`${t("remove")} ${company ? rowLabel(company) : entry.companyId}`} onClick={() => change(draft.coverage.filter(row => row.companyId !== entry.companyId))}>{t("remove")}</Button>
+            <Button type="button" variant="ghost" size="icon" disabled={disabled} aria-label={`${t("remove")} ${company ? rowLabel(company) : entry.companyId}`} title={`${t("remove")} ${company ? rowLabel(company) : entry.companyId}`} onClick={() => change(draft.coverage.filter(row => row.companyId !== entry.companyId))}><Trash2 size={16} aria-hidden /></Button>
           </div>
           <Select value={entry.siteScope} disabled={disabled} onValueChange={mode => {
             if (mode !== "all_sites" && mode !== "selected_sites") return;

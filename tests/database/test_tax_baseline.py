@@ -30,6 +30,7 @@ INCLUDES = (
     r'\ir masterdata_catalog.sql',
     r'\ir seeds/countries.sql',
     r'\ir taxmanagement.sql',
+    r'\ir pricing.sql',
 )
 _spec = importlib.util.spec_from_file_location('tax_baseline_sql_source', ROOT / 'database/sql_source.py')
 assert _spec is not None and _spec.loader is not None
@@ -54,7 +55,7 @@ class TaxBaselineSourceTests(unittest.TestCase):
         self.assertNotIn('\\ir ', expanded)
         tax = (ROOT / 'database/taxmanagement.sql').read_text()
         self.assertEqual(len(re.findall(r'^CREATE TABLE taxmanagement\.', tax, re.M)), 16)
-        self.assertEqual(len(re.findall(r'^CREATE TABLE ', expanded, re.M)), 65)
+        self.assertEqual(len(re.findall(r'^CREATE TABLE ', expanded, re.M)), 80)
         for forbidden in ('CREATE TEMP TABLE', 'permission_contract', 'INSERT INTO foundation.permission',
                           'ALTER TABLE taxmanagement.', 'CREATE OR REPLACE FUNCTION', '$preflight$',
                           'DROP SCHEMA', 'DROP TABLE'):
@@ -79,7 +80,7 @@ class TaxBaselineSourceTests(unittest.TestCase):
                 path.write_text('SELECT 1;\n')
             baseline = directory / 'foundation.sql'
             invalid = [INCLUDES[::-1], INCLUDES[:-1], INCLUDES + (INCLUDES[0],),
-                       (r'\ir ../taxmanagement.sql',), (r'\ir migrations/20261125_taxmanagement.sql',),
+                       (r'\ir ../taxmanagement.sql',), (r'\ir pricing_items.sql',), (r'\ir migrations/20261125_taxmanagement.sql',),
                        tuple(' ' + item for item in INCLUDES), (r'\i taxmanagement.sql',)]
             for directives in invalid:
                 with self.subTest(directives=directives):
@@ -89,7 +90,7 @@ class TaxBaselineSourceTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         loader.load_foundation_sql(baseline)
             baseline.write_text('\n'.join(INCLUDES))
-            self.assertEqual(loader.read_sql(baseline).count('SELECT 1;'), 5)
+            self.assertEqual(loader.read_sql(baseline).count('SELECT 1;'), len(INCLUDES))
             (directory / 'taxmanagement.sql').write_text(r'\ir nested.sql')
             with self.assertRaises(ValueError):
                 loader.read_sql(baseline)
@@ -150,13 +151,24 @@ class TaxBaselinePostgresTests(unittest.TestCase):
         else:
             raise AssertionError('PostgreSQL did not become ready')
         cls.sql('CREATE ROLE enginia360_app NOLOGIN;', db='postgres', step='role')
-        for db in ('direct', 'stdin', 'rollback'):
+        for db in ('direct', 'stdin', 'rollback', 'tax_checkpoint'):
             cls.command(['docker', 'exec', cls.container, 'createdb', '-U', 'postgres', db], step='create-' + db)
         result = cls.command(['docker', 'exec', cls.container, 'psql', '-X', '-U', 'postgres',
             '-d', 'direct', '-v', 'ON_ERROR_STOP=1', '-f', '/schema/foundation.sql'], step='direct-install')
         (cls.evidence / 'direct-install.log').write_text(result.stdout + result.stderr)
         result = cls.sql(loader.load_foundation_sql(), 'stdin', step='stdin-install')
         (cls.evidence / 'stdin-install.log').write_text(result.stdout + result.stderr)
+        # Reconstruct the frozen pre-Pricing checkpoint for the independent Tax oracle.
+        source = loader.load_foundation_sql()
+        fragment = (ROOT / 'database/pricing.sql').read_text().rstrip('\n')
+        assert source.count(fragment) == 1
+        source = source.replace(fragment, '', 1)
+        final_check, = re.findall(r'^    CONSTRAINT permission_system_code_check (CHECK .*),$', source, re.M)
+        prefix, separator, _ = final_check.partition(" OR (code = ANY (ARRAY['pricing.price_lists.activate'")
+        assert separator and prefix.startswith('CHECK (((')
+        tax_check = 'CHECK (' + prefix.removeprefix('CHECK (((') + '))'
+        source = source.replace(final_check, tax_check, 1)
+        cls.sql(source, 'tax_checkpoint', step='tax-checkpoint')
         (cls.evidence / 'sql-hashes.json').write_text(json.dumps({str(path.relative_to(ROOT)): digest(path.read_text())
             for path in [ROOT / 'database/foundation.sql', ROOT / 'database/sql_source.py', ROOT / 'database/taxmanagement.sql']}, indent=2) + '\n')
 
@@ -174,7 +186,7 @@ class TaxBaselinePostgresTests(unittest.TestCase):
         for db in ('direct', 'stdin'):
             raw = self.dump(db)
             (self.evidence / (db + '-schema.sql')).write_text(raw)
-            self.assertEqual(digest(dump_without_random_tokens(raw)), SCHEMA_HASH)
+        self.assertEqual(digest(dump_without_random_tokens(self.dump('tax_checkpoint'))), SCHEMA_HASH)
         self.assertEqual(dump_without_random_tokens(self.dump('direct')), dump_without_random_tokens(self.dump('stdin')))
 
     def test_02_global_catalog_business_keys_and_no_fixtures(self):
@@ -219,11 +231,11 @@ class TaxBaselinePostgresTests(unittest.TestCase):
         result = self.sql(failed, 'rollback', check=False, step='full-install-rollback')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('division by zero', result.stderr)
-        self.assertEqual(self.scalar("SELECT count(*) FROM pg_namespace WHERE nspname IN ('foundation','masterdata','taxmanagement');", 'rollback'), '0')
+        self.assertEqual(self.scalar("SELECT count(*) FROM pg_namespace WHERE nspname IN ('foundation','masterdata','taxmanagement','pricing');", 'rollback'), '0')
         self.sql(source, 'rollback', step='reinstall-after-rollback')
-        self.assertEqual(digest(dump_without_random_tokens(self.dump('rollback'))), SCHEMA_HASH)
+        self.assertEqual(dump_without_random_tokens(self.dump('rollback')), dump_without_random_tokens(self.dump('direct')))
 
-    def test_05_runtime_catalog_actual_csharp_initializer_exact_147(self):
+    def test_05_runtime_catalog_actual_csharp_initializer_exact_195(self):
         paths = [ROOT / 'backend/Modules/AccessControl/PermissionCatalog.cs', ROOT / 'backend/Api/Resources/Resources.cs',
                  ROOT / 'backend/Modules/Geography/CountryCodes.cs']
         permission, resources, country = [path.read_text() for path in paths]
@@ -233,6 +245,9 @@ class TaxBaselinePostgresTests(unittest.TestCase):
         scratch.mkdir()
         (scratch / 'Resources.cs').write_text('using Enginia360.Modules.Geography;\nnamespace Enginia360.Api.Resources;\npublic sealed record Field' + prefix + '\n}\n')
         (scratch / 'CountryCodes.cs').write_text(country)
+        pricing = (ROOT / 'backend/Modules/PricingManagement/PricingAccess.cs').read_text()
+        namespace = 'namespace Enginia360.Modules.PricingManagement;'
+        (scratch / 'PricingPermissions.cs').write_text(namespace + pricing.split(namespace, 1)[1].split('internal sealed record PricingCompany', 1)[0])
         (scratch / 'Program.cs').write_text('using System.Text.Json;\nusing ResourceCatalog = Enginia360.Api.Resources.Resources;\nConsole.WriteLine("SOURCE_CATALOG " + JsonSerializer.Serialize(SourceCatalog.Codes));\npublic static class SourceCatalog { public static readonly string[] Codes =' + initializer + '; }\n')
         (scratch / 'Catalog.csproj').write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup></Project>')
         (scratch / 'NuGet.Config').write_text('<configuration><packageSources><clear /></packageSources></configuration>')
@@ -249,14 +264,14 @@ class TaxBaselinePostgresTests(unittest.TestCase):
         candidates = sorted(tokens | {a + '.' + b for a in tokens for b in tokens})
         values = ','.join("('" + code.replace("'", "''") + "')" for code in candidates)
         accepted = self.scalar('SELECT code FROM (VALUES ' + values + ') v(code) CROSS JOIN (VALUES(true)) b(is_system) WHERE ' + predicate + ' ORDER BY code;').splitlines()
-        self.assertEqual(len(accepted), 147)
+        self.assertEqual(len(accepted), 195)
         self.assertEqual(actual, accepted)
-        (self.evidence / 'permission-codes-147.json').write_text(json.dumps(actual, indent=2) + '\n')
+        (self.evidence / 'permission-codes-195.json').write_text(json.dumps(actual, indent=2) + '\n')
         (self.evidence / 'runtime-source-hashes.json').write_text(json.dumps({str(path.relative_to(ROOT)): digest(path.read_text()) for path in paths}, indent=2) + '\n')
         tenant = str(uuid.uuid4())
         self.sql("BEGIN;INSERT INTO foundation.tenant(id,code,name) VALUES('" + tenant + "','baseline-permissions','Baseline');"
-            "INSERT INTO foundation.permission(tenant_id,code,name,is_system) SELECT '" + tenant + "',code,code,true FROM (VALUES " + values + ') v(code) CROSS JOIN (VALUES(true)) b(is_system) WHERE ' + predicate + ';ROLLBACK;', step='accept-147-no-grants')
-        for code in ('tax-calculation.delete', 'tax-rules.read.extra', 'companies.read.extra', 'unapproved.read'):
+            "INSERT INTO foundation.permission(tenant_id,code,name,is_system) SELECT '" + tenant + "',code,code,true FROM (VALUES " + values + ') v(code) CROSS JOIN (VALUES(true)) b(is_system) WHERE ' + predicate + ';ROLLBACK;', step='accept-195-no-grants')
+        for code in ('tax-calculation.delete', 'tax-rules.read.extra', 'companies.read.extra', 'pricing.price_lists.delete', 'pricing.settings.read.extra', 'unapproved.read'):
             result = self.sql("BEGIN;INSERT INTO foundation.tenant(id,code,name) VALUES('" + tenant + "','baseline-negative','Baseline');"
                 "INSERT INTO foundation.permission(tenant_id,code,name,is_system) VALUES('" + tenant + "','" + code + "','Denied',true);COMMIT;", check=False, step='reject-unknown-system-code')
             self.assertNotEqual(result.returncode, 0)

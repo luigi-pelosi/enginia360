@@ -91,6 +91,21 @@ public static class PaymentTermsEndpoints
     private static async Task<IResult> List(HttpContext ctx,AppDb db,Guid companyId)
     {
         var tenant=await PaymentAccess.Gate(ctx,db,companyId,"payment-terms.read");
+        if(PaymentListQuery.Parse(ctx) is { } list) {
+            // Preserve the existing reference gate across the whole company, before any count or page is returned.
+            var usesMethods=await db.Scalar("""
+                SELECT EXISTS(SELECT 1 FROM masterdata.payment_terms p WHERE p.tenant_id=@t AND p.company_id=@c
+                  AND (p.default_method_id IS NOT NULL OR EXISTS(SELECT 1 FROM masterdata.payment_term_installments i
+                    WHERE i.tenant_id=p.tenant_id AND i.company_id=p.company_id AND i.payment_term_id=p.id AND i.method_id IS NOT NULL)))
+                """,("t",tenant),("c",companyId));
+            if(usesMethods is true) await PaymentAccess.Gate(ctx,db,companyId,"payment-methods.read");
+            var values=list.Values(tenant,companyId);
+            var total=(long)(await db.Scalar("SELECT count(*) FROM masterdata.payment_terms p WHERE "+PaymentListQuery.Where,values))!;
+            var pageItems=new List<JsonElement>();
+            await using var cmd=await db.Command("SELECT ("+Projection+")::text FROM masterdata.payment_terms p WHERE "+PaymentListQuery.Where+" ORDER BY lower(p.code),p.id LIMIT @size OFFSET @offset",list.PageValues(values));
+            await using var reader=await cmd.ExecuteReaderAsync();while(await reader.ReadAsync())pageItems.Add(JsonSerializer.Deserialize<JsonElement>(reader.GetString(0)));
+            return Results.Ok(new {items=pageItems,total,page=list.Page,pageSize=list.PageSize});
+        }
         var items=await Read(db,tenant,companyId);
         // Method identifiers are independent master data and require their own read grant.
         if(items.Any(HasMethods)) await PaymentAccess.Gate(ctx,db,companyId,"payment-methods.read");

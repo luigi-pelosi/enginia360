@@ -73,7 +73,7 @@ class CountriesSeedSourceTests(unittest.TestCase):
         baseline = ROOT / 'database/foundation.sql'
         source = baseline.read_text()
         directives = [line for line in source.splitlines() if line.lstrip().startswith('\\')]
-        expected = [r'\ir ' + filename for filename in ('masterdata_business_partner.sql', 'masterdata_payments.sql', 'masterdata_catalog.sql', 'seeds/countries.sql', 'taxmanagement.sql')]
+        expected = [r'\ir ' + filename for filename in ('masterdata_business_partner.sql', 'masterdata_payments.sql', 'masterdata_catalog.sql', 'seeds/countries.sql', 'taxmanagement.sql', 'pricing.sql')]
         self.assertEqual(directives, expected)
         self.assertLess(source.index('BEGIN;'), source.index('CREATE TABLE foundation.country'))
         self.assertLess(source.index('CREATE TABLE foundation.country'), source.index(r'\ir seeds/countries.sql'))

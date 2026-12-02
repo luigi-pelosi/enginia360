@@ -74,9 +74,16 @@ public static class CatalogEndpoints
         var tenant=await Gate(ctx,db,resource.Name+".read");
         var page=QueryInt(ctx,"page",1,1,100000);var size=QueryInt(ctx,"pageSize",25,1,100);
         var search=ctx.Request.Query["search"].ToString().Trim();Check.Require(search.Length<=200 && !search.Any(char.IsControl));
-        var where=" WHERE tenant_id=@t AND (@search='' OR strpos(lower(name),lower(@search))>0 OR strpos(lower(coalesce(code,'')),lower(@search))>0)";
-        var total=System.Convert.ToInt64(await db.Scalar("SELECT count(*) FROM "+resource.Table+where,("t",tenant),("search",search)),CultureInfo.InvariantCulture);
-        var items=await Rows(db,resource,"SELECT * FROM "+resource.Table+where+" ORDER BY lower(name),id LIMIT @limit OFFSET @offset",("t",tenant),("search",search),("limit",size),("offset",(page-1)*size));
+        var status=ctx.Request.Query["status"].ToString();
+        Check.Require(status is "" or "ALL" or "ACTIVE" or "INACTIVE",400,"invalid_query");
+        var kind=resource==Types?ctx.Request.Query["kind"].ToString():"";
+        Check.Require(kind is "" or "ALL" or "GOOD" or "INTANGIBLE" or "SERVICE" or "CHARGE",400,"invalid_item_kind");
+        var where=" WHERE tenant_id=@t AND (@search='' OR strpos(lower(name),lower(@search))>0 OR strpos(lower(coalesce(code,'')),lower(@search))>0)"
+            +" AND (@status IN ('','ALL') OR is_active=(@status='ACTIVE'))"
+            +(resource==Types?" AND (@kind IN ('','ALL') OR kind=@kind)":"");
+        (string Name,object? Value)[] args=[("t",tenant),("search",search),("status",status),("kind",kind)];
+        var total=System.Convert.ToInt64(await db.Scalar("SELECT count(*) FROM "+resource.Table+where,args),CultureInfo.InvariantCulture);
+        var items=await Rows(db,resource,"SELECT * FROM "+resource.Table+where+" ORDER BY lower(name),id LIMIT @limit OFFSET @offset",[..args,("limit",size),("offset",(page-1)*size)]);
         return Results.Ok(new {items,total,page,pageSize=size});
     }
     private static async Task<List<Dictionary<string,object?>>> Rows(AppDb db,Resource resource,string sql,params (string Name,object? Value)[] parameters)

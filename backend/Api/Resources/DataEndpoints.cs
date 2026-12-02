@@ -25,10 +25,21 @@ public static class DataEndpoints
             var tenant=state.Tenant(ctx,resource);
             var page=ParseInt(ctx,"page",1,1,100000); var size=ParseInt(ctx,"pageSize",25,1,100);
             var search=ctx.Request.Query["search"].ToString(); Check.Require(search.Length <=200 && !search.Contains('\0'));
+            var statusPredicate="true";
+            // Omission keeps reference, association and edit recovery reads unfiltered.
+            if(ctx.Request.Query.TryGetValue("status",out var statuses)) {
+                Check.Require(statuses.Count==1 && r.Fields.Any(f=>f.Name=="is_enabled" && f.Type=="boolean"));
+                statusPredicate=statuses[0] switch {
+                    "ACTIVE" => "is_enabled",
+                    "INACTIVE" => "NOT is_enabled",
+                    "ALL" => "true",
+                    _ => throw new ApiException(400,"validation_error")
+                };
+            }
             var searchField=GeographyCatalog.SearchExpression(r);
             var scope=Resources.ListScope(r,state.User);
             var match=Resources.IsGlobalMaster(resource) ? $"strpos({GeographyCatalog.FoldSearch(searchField)},{GeographyCatalog.FoldSearch("@search")}) > 0" : $"strpos(lower({searchField}),lower(@search)) > 0";
-            var where=$"{scope} AND (@search='' OR {match})";
+            var where=$"({scope}) AND ({statusPredicate}) AND (@search='' OR {match})";
             var total=await db.Scalar($"SELECT count(*) FROM {SqlNames.Table(r.Table)} WHERE {where}",("tenant",tenant),("search",search),("viewer",state.User.Id));
             var order=Resources.IsGlobalMaster(resource) ? "lower(name),"+(resource=="cities" ? "postal_code," : resource=="currencies" ? "code," : "iso_code,")+"id" : "created_at,id";
             await using var cmd=await db.Command($"SELECT {Resources.Projection(r)} FROM {SqlNames.Table(r.Table)} t WHERE {where} ORDER BY {order} LIMIT @size OFFSET @offset",("tenant",tenant),("search",search),("viewer",state.User.Id),("size",size),("offset",(page-1)*size));
@@ -57,10 +68,10 @@ public static class DataEndpoints
         });
         app.MapDelete("/api/data/{resource}/{id:guid}",async (HttpContext ctx,AppDb db,string resource,Guid id) => {
             var r=Resources.Get(resource); var state=Security.State(ctx); await Security.AuthorizeResource(ctx,r,"delete"); var tenant=state.Tenant(ctx,resource);
-            var before=HasSnapshots(resource) ? await Resources.Row(db,r,id,tenant) : null;
+            var before=await Resources.Row(db,r,id,tenant);
+            Check.Require(before.HasValue,404,"not_found");
             PurchasingCoverage.Entry[]? coverage=null;
             if(resource=="purchasing-organizations") {
-                Check.Require(before.HasValue,404,"not_found");
                 coverage=await PurchasingCoverage.Read(db,tenant!.Value,id);
                 await PurchasingCoverage.Remove(db,tenant.Value,id);
             }
@@ -68,8 +79,8 @@ public static class DataEndpoints
             if(resource == "tenants") await db.Execute("DELETE FROM foundation.permission WHERE tenant_id=@id AND is_system",("id",id));
             var changed=await db.Execute($"DELETE FROM {SqlNames.Table(r.Table)} WHERE id=@id AND {Resources.Scope(r)}",("id",id),("tenant",tenant));
             Check.Require(changed==1,404,"not_found");
-            object? details=coverage!=null ? new {before,after=(JsonElement?)null,coverage}
-                : HasSnapshots(resource) ? new {before,after=(JsonElement?)null} : null;
+            var details=AuditDetails(r,AuditActor(state.User),before,null);
+            if(coverage!=null) details.Add("coverage",coverage);
             await db.Audit(state.User.Id,tenant,"delete",resource,id,details);
             return Results.NoContent();
         });
@@ -204,8 +215,8 @@ public static class DataEndpoints
             await Enginia360.Modules.Catalog.CatalogSeed.Seed(db,id,state.User.Id);
         }
         var after=await Resources.Row(db,r,id,tenant);
-        object? details=HasSnapshots(resource) ? new {before=(JsonElement?)null,after}
-            : resource == "tenants" ? new {permissionCatalog=PermissionCatalog.Codes} : null;
+        var details=AuditDetails(r,AuditActor(state.User),null,after);
+        if(resource=="tenants") details.Add("permissionCatalog",PermissionCatalog.Codes);
         await db.Audit(state.User.Id,tenant,"create",resource,id,details);
         return after!.Value;
     }
@@ -219,8 +230,10 @@ public static class DataEndpoints
             Check.Require(!expected.HasValue || version==expected.Value,409,"version_conflict");
             Check.Require(version < 9007199254740991,409,"version_exhausted");
         }
-        await Resources.EnsureRow(db,r,id,tenant); await Resources.ValidateReferences(db,r,values,tenant);
-        var before=HasSnapshots(resource) ? await Resources.Row(db,r,id,tenant) : null;
+        var actor=AuditActor(state.User);
+        var before=await Resources.Row(db,r,id,tenant);
+        Check.Require(before.HasValue,404,"not_found");
+        await Resources.ValidateReferences(db,r,values,tenant);
         if(resource == "countries" && values.ContainsKey("iso_code"))
             GeographyCatalog.ValidateCountryIdentity(values,before!.Value,(bool)(await db.Scalar("SELECT EXISTS(SELECT 1 FROM foundation.city WHERE country_id=@id)",("id",id)))!);
         var revoke=resource == "users" && (values.ContainsKey("username") || values.ContainsKey("is_enabled"))
@@ -232,10 +245,49 @@ public static class DataEndpoints
             foreach(var entry in db.ChangeTracker.Entries<User>().Where(e => e.Entity.Id==id).ToArray())
                 await entry.ReloadAsync();
         var after=await Resources.Row(db,r,id,tenant);
-        await db.Audit(state.User.Id,tenant,"update",resource,id,HasSnapshots(resource) ? new {before,after} : null);
+        await db.Audit(state.User.Id,tenant,"update",resource,id,AuditDetails(r,actor,before,after));
         return after!.Value;
     }
+    // Mantiene il formato completo dei produttori con snapshot già esistenti.
     private static bool HasSnapshots(string resource) => Resources.IsGlobalMaster(resource) || resource is "sites" or "roles" or "groups" or "sales-organizations" or "purchasing-organizations";
+
+    private static object AuditActor(User user) => new { firstName=user.FirstName, lastName=user.LastName };
+
+    private static Dictionary<string,object?> AuditDetails(Resource resource,object actor,JsonElement? before,JsonElement? after)
+    {
+        var row=(after ?? before)!.Value;
+        string? Text(string key) => row.TryGetProperty(key,out var value) ? value.GetString() : null;
+        var code=Text("code") ?? Text("iso_code") ?? Text("postal_code");
+        var name=Text("name");
+        if(resource.Key=="users")
+        {
+            code=Text("username");
+            name=$"{Text("first_name")} {Text("last_name")}";
+        }
+
+        var details=new Dictionary<string,object?> { ["actor"]=actor, ["record"]=new {code,name} };
+        if(HasSnapshots(resource.Key))
+        {
+            details.Add("before",before);
+            details.Add("after",after);
+            return details;
+        }
+
+        // Per i nuovi produttori, usa solo i campi di business ammessi e i valori persistiti.
+        var oldValues=before.HasValue ? new Dictionary<string,JsonElement>() : null;
+        var newValues=after.HasValue ? new Dictionary<string,JsonElement>() : null;
+        foreach(var field in resource.Fields)
+        {
+            var oldValue=before?.GetProperty(field.Name);
+            var newValue=after?.GetProperty(field.Name);
+            if(oldValue.HasValue && newValue.HasValue && JsonElement.DeepEquals(oldValue.Value,newValue.Value)) continue;
+            if(oldValue.HasValue) oldValues!.Add(field.Name,oldValue.Value);
+            if(newValue.HasValue) newValues!.Add(field.Name,newValue.Value);
+        }
+        details.Add("before",oldValues);
+        details.Add("after",newValues);
+        return details;
+    }
     private static async Task ReplaceLinks(AppDb db,Relation link,string relation,IdentityState state,Guid? tenant,Guid ownerId,HashSet<Guid> ids)
     {
         await Resources.EnsureRow(db,Resources.Get(link.OwnerResource),ownerId,tenant);

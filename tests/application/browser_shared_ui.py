@@ -45,7 +45,7 @@ class SharedUiBrowser(CatalogCompanyCapabilitiesBrowser):
         dialog=self.page.get_by_role('dialog');dialog.get_by_role('tab',name='Rate',exact=True).click();table=dialog.locator('[data-installments-table] table');expect(table).to_be_visible()
         numeric=table.locator('td[data-kind="number"]');self.assertGreater(numeric.count(),0)
         for cell in numeric.all():self.assertEqual(cell.evaluate('e=>getComputedStyle(e).textAlign'),'right')
-        for head in table.locator('th[data-kind="number"]').all():self.assertEqual(head.evaluate('e=>getComputedStyle(e).textAlign'),'center')
+        for head in table.locator('th[data-kind="number"]').all():self.assertEqual(head.evaluate('e=>getComputedStyle(e).textAlign'),'right')
         for control in numeric.locator('input').all():self.assertEqual(control.evaluate('e=>getComputedStyle(e).textAlign'),'right')
         self.page.screenshot(path=str(fixture.EVIDENCE/'shared-ui-numeric-payment.png'),full_page=True)
         dialog.get_by_role('button',name='Annulla',exact=True).click();self.assertEqual(self.mutations,[])

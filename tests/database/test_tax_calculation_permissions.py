@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EVIDENCE = Path('/root/.config/enginia360/releases/taxcalculation-20261127/sql')
 CODES = tuple('tax-calculation.' + action for action in ('read', 'simulate', 'calculate'))
 CODE_SQL = ','.join("'" + code + "'" for code in CODES)
-SCHEMAS = "('foundation','masterdata','taxmanagement')"
+SCHEMAS = "('foundation','masterdata','taxmanagement','pricing')"
 
 
 def digest(path):
@@ -59,13 +59,13 @@ class TaxCalculationPermissionsTests(unittest.TestCase):
         phase1.TaxManagementRuntimeTests.setUpClass.__func__(cls)
         cls.tenants = [str(uuid.uuid4()) for _ in range(2)]
         cls.final_codes = cls.accepted_codes(cls.predicate('taxproof'), 'taxproof')
-        assert len(cls.final_codes) == 147, cls.final_codes
+        assert len(cls.final_codes) == 195, cls.final_codes
         for tenant in cls.tenants:
             cls.sql(f"INSERT INTO foundation.tenant(id,code,name) VALUES('{tenant}','{tenant}','Prova sintetica');"
                 + ''.join(f"INSERT INTO foundation.permission(tenant_id,code,name,description,is_system) VALUES('{tenant}','{code}','Nome preservato','Descrizione preservata',true);" for code in cls.final_codes)
                 + f"INSERT INTO foundation.permission(tenant_id,code,name,is_system) VALUES('{tenant}','custom.preserved','Custom preservato',false);"
                 + f"INSERT INTO foundation.role(tenant_id,code,name) VALUES('{tenant}','existing','Ruolo preservato');"
-                + f"INSERT INTO foundation.role_permission(tenant_id,role_id,permission_id) SELECT '{tenant}',r.id,p.id FROM foundation.role r JOIN foundation.permission p ON p.tenant_id=r.tenant_id WHERE r.tenant_id='{tenant}' AND p.code NOT IN ({CODE_SQL});")
+                + f"INSERT INTO foundation.role_permission(tenant_id,role_id,permission_id) SELECT '{tenant}',r.id,p.id FROM foundation.role r JOIN foundation.permission p ON p.tenant_id=r.tenant_id WHERE r.tenant_id='{tenant}' AND p.code NOT IN ({CODE_SQL}) AND p.code NOT LIKE 'pricing.%';")
         cls.before_rows = cls.rows('taxproof')
         cls.before_metadata = cls.metadata('taxproof')
 
@@ -85,7 +85,7 @@ class TaxCalculationPermissionsTests(unittest.TestCase):
     @classmethod
     def rows(cls, database, ignore_new=False):
         tables = cls.scalar('SELECT schemaname||\'.\'||tablename FROM pg_tables WHERE schemaname IN ' + SCHEMAS + ' ORDER BY 1;', database).splitlines()
-        assert len(tables) == 65, tables
+        assert len(tables) == 80, tables
         return cls.scalar(''.join("SELECT '" + table + "',coalesce(jsonb_agg(to_jsonb(x) ORDER BY to_jsonb(x)::text),'[]'::jsonb) FROM " + table + ' x'
             + (' WHERE code NOT IN (' + CODE_SQL + ')' if ignore_new and table == 'foundation.permission' else '') + ';' for table in tables), database)
 
@@ -127,7 +127,7 @@ class TaxCalculationPermissionsTests(unittest.TestCase):
 
     def test_01_final_definitions_no_implicit_calculation_grants(self):
         for tenant in self.tenants:
-            self.assertEqual(self.scalar(f"SELECT count(*) FROM foundation.permission WHERE tenant_id='{tenant}' AND is_system;"), '147')
+            self.assertEqual(self.scalar(f"SELECT count(*) FROM foundation.permission WHERE tenant_id='{tenant}' AND is_system;"), '195')
         self.assertEqual(self.scalar('SELECT count(*) FROM foundation.permission WHERE code IN (' + CODE_SQL + ') AND is_system;'), '6')
         self.assertEqual(self.scalar('SELECT count(*) FROM foundation.role_permission rp JOIN foundation.permission p ON p.id=rp.permission_id WHERE p.code IN (' + CODE_SQL + ');'), '0')
         self.assertEqual(self.scalar('SELECT count(*) FROM foundation.role_permission;'), '290')
@@ -146,10 +146,10 @@ class TaxCalculationPermissionsTests(unittest.TestCase):
         self.assertEqual(self.accepted_codes(self.predicate('fresh'),'fresh'), self.final_codes)
 
 
-    def test_07_exact_finite_147_and_invalid_system_codes_leave_rows_metadata_unchanged(self):
+    def test_07_exact_finite_195_and_invalid_system_codes_leave_rows_metadata_unchanged(self):
         self.__class__.runtime_codes = self.accepted_codes(self.predicate('taxproof'), 'taxproof')
         self.assertEqual(self.runtime_codes, self.final_codes)
-        self.assertEqual(len(self.runtime_codes), 147)
+        self.assertEqual(len(self.runtime_codes), 195)
         self.assertTrue(set(CODES).issubset(self.runtime_codes))
         for code in ('tax-calculation.delete', 'tax-calculation.read.extra', 'tax-calculation.READ',
                      'custom.operation', 'tax-item-profiles.update', 'company-tax-configurations.delete'):
@@ -172,6 +172,9 @@ class TaxCalculationPermissionsTests(unittest.TestCase):
         scratch.mkdir()
         (scratch / 'Resources.cs').write_text('using Enginia360.Modules.Geography;\nnamespace Enginia360.Api.Resources;\npublic sealed record Field' + resource_prefix + '\n}\n')
         (scratch / 'CountryCodes.cs').write_text(country)
+        pricing = (ROOT / 'backend/Modules/PricingManagement/PricingAccess.cs').read_text()
+        namespace = 'namespace Enginia360.Modules.PricingManagement;'
+        (scratch / 'PricingPermissions.cs').write_text(namespace + pricing.split(namespace, 1)[1].split('internal sealed record PricingCompany', 1)[0])
         (scratch / 'Program.cs').write_text('using System.Text.Json;\nusing ResourceCatalog = Enginia360.Api.Resources.Resources;\nConsole.WriteLine("SOURCE_CATALOG " + JsonSerializer.Serialize(SourceCatalog.Codes));\npublic static class SourceCatalog { public static readonly string[] Codes =' + initializer + '; }\n')
         (scratch / 'Catalog.csproj').write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup></Project>')
         (scratch / 'NuGet.Config').write_text('<configuration><packageSources><clear /></packageSources></configuration>')
@@ -193,7 +196,7 @@ class TaxCalculationPermissionsTests(unittest.TestCase):
         actual = json.loads(next(line.removeprefix('SOURCE_CATALOG ') for line in result.stdout.splitlines() if line.startswith('SOURCE_CATALOG ')))
         runtime = self.accepted_codes(self.predicate('taxproof'), 'taxproof')
         self.assertEqual(actual, runtime)
-        self.assertEqual(len(actual),147)
+        self.assertEqual(len(actual),195)
         self.__class__.catalog_coherence = {'state': 'integrated-exact',
             'runtimeCount': len(runtime), 'sourceCatalogCount': len(actual),
             'sourceHashes': {str(path.relative_to(ROOT)): digest(path) for path in paths},

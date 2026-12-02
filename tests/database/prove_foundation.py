@@ -2,7 +2,7 @@
 
 python3 tests/database/prove_foundation.py --oracle /percorso/live-schema.sql \
   --output /root/.hermes/cache/scratch/enginia360-foundation-close/sql
-L'oracolo deve essere un pg_dump --schema-only dei tre schemi foundation/masterdata/taxmanagement, acquisito
+L'oracolo deve essere un pg_dump --schema-only degli schemi foundation/masterdata/taxmanagement/pricing, acquisito
 in sola lettura. Questo programma non si collega mai al database live.
 """
 import argparse
@@ -33,8 +33,8 @@ def main():
     parser.add_argument('--output',required=True,type=Path)
     args=parser.parse_args()
     oracle=args.oracle.read_text()
-    if any('CREATE SCHEMA '+n+';' not in oracle for n in ('foundation','masterdata','taxmanagement')) or len(re.findall(r'^CREATE TABLE (?:foundation|masterdata|taxmanagement)\.',oracle,re.M))!=len(TABLES):
-        raise RuntimeError(f'Oracolo incompleto o non conforme: attese {len(TABLES)} tabelle foundation/masterdata/taxmanagement')
+    if any('CREATE SCHEMA '+n+';' not in oracle for n in ('foundation','masterdata','taxmanagement','pricing')) or len(re.findall(r'^CREATE TABLE (?:foundation|masterdata|taxmanagement|pricing)\.',oracle,re.M))!=len(TABLES):
+        raise RuntimeError(f'Oracolo incompleto o non conforme: attese {len(TABLES)} tabelle foundation/masterdata/taxmanagement/pricing')
     args.output.mkdir(parents=True,exist_ok=True)
     baseline=load_foundation_sql()
     (args.output/'foundation.sql').write_text(baseline)
@@ -56,7 +56,7 @@ def main():
         return result
 
     def pristine_rows(name):
-        names=json.loads(sql("SELECT json_agg(schemaname||'.'||tablename ORDER BY schemaname,tablename) FROM pg_tables WHERE schemaname IN ('foundation','masterdata','taxmanagement')").stdout)
+        names=json.loads(sql("SELECT json_agg(schemaname||'.'||tablename ORDER BY schemaname,tablename) FROM pg_tables WHERE schemaname IN ('foundation','masterdata','taxmanagement','pricing')").stdout)
         record(name+'-inventory',names==sorted(table_schema(t)+'.'+t for t in TABLES),tables=names,count=len(names))
         # UNION evita il limite PostgreSQL di 100 argomenti per funzione.
         rows=' UNION ALL '.join("SELECT '"+t+"' name,count(*) rows FROM "+'.'.join('"'+part+'"' for part in t.split('.')) for t in names)
@@ -191,7 +191,7 @@ def main():
             (args.output/'concurrent-first.log').write_text(out1+err1)
             (args.output/'concurrent-second.log').write_text(out2+err2)
             record('concurrent-install-serialized',waiting and first.returncode==0 and second.returncode!=0 and 'foundation esiste già' in err2,waiter_observed=waiting,returncodes=[first.returncode,second.returncode])
-            counts=sql("SELECT count(*) FROM pg_tables WHERE schemaname IN ('foundation','masterdata','taxmanagement')",database='enginia360_proof_concurrent').stdout.strip()
+            counts=sql("SELECT count(*) FROM pg_tables WHERE schemaname IN ('foundation','masterdata','taxmanagement','pricing')",database='enginia360_proof_concurrent').stdout.strip()
             record('concurrent-installed-exactly-once',counts==str(len(TABLES)),tables=counts)
         finally:
             for process in runners:

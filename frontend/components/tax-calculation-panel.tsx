@@ -1,6 +1,7 @@
 "use client";
 
 import {useTranslations} from 'next-intl';
+import {Plus} from 'lucide-react';
 import type {ReactNode} from 'react';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -87,9 +88,9 @@ export function TaxCalculationPanel({state, policy, disabled, canRun, currentCom
           {new Set(draft.lines.filter(line => entry.applicable_line_ids === undefined || entry.applicable_line_ids.includes(line.line_id)).map(line => line.price_mode)).size > 1 && <p role="alert" className="text-destructive">{t('mixedModes')}</p>}
         </fieldset>}
       </div>)}
-      <Button id={prefix + '-add'} variant="outline" disabled={disabled || values.length >= 20}
+      <Button id={prefix + '-add'} type="button" variant="outline" size="icon" aria-label={t('addAdjustment')} title={t('addAdjustment')} disabled={disabled || values.length >= 20}
         onClick={() => update([...values, {adjustment_id: crypto.randomUUID(), type: 'DISCOUNT', calculation_mode: 'PERCENTAGE', value: '0', sequence: values.length + 1}])}>
-        {t('addAdjustment')}
+        <Plus aria-hidden="true"/>
       </Button>
     </div>;
   }

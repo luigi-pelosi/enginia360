@@ -143,9 +143,10 @@ class PaymentLayout(bp.BusinessPartnerBrowserTests):
             self.assertEqual(len(geometry['rows']), 2)
             for row in geometry['rows']:
                 self.assertEqual(len(row), 3)
-                for header, cell in zip(geometry['headers'], row):
+                for index, (header, cell) in enumerate(zip(geometry['headers'], row)):
                     self.assertTrue(header['text'] and cell['text'], geometry)
-                    self.assertLessEqual(abs(header['left'] - cell['left']), 1, (label, header, cell))
+                    edge = 'right' if index in (0, 2) else 'left'
+                    self.assertLessEqual(abs(header[edge] - cell[edge]), 1, (label, header, cell))
         dialog.locator('#days-0').fill('5')
         expect(dialog.locator('table')).to_have_count(1)
         with self.page.expect_response(lambda r: r.request.method == 'POST' and '/payment-terms' in r.url) as saved:
@@ -331,6 +332,8 @@ class PaymentLayout(bp.BusinessPartnerBrowserTests):
         bank.click(); active.focus(); active.press('Space')
         switch(d,'#pm-bank',True); switch(d,'#pm-active',False)
         method=save(d,'POST','/payment-methods',{'requiresBankAccount':True,'isActive':False})
+        expect(w.get_by_text('Switch method',exact=False)).to_have_count(0)
+        w.locator('#payments-status').click(); self.page.get_by_role('option',name='Tutti gli stati',exact=True).click()
         expect(w.get_by_text('Switch method',exact=False)).to_be_visible()
         read('/payment-methods',method,{'requiresBankAccount':True,'isActive':False})
         w.get_by_role('button',name='Modifica Switch method',exact=True).click(); d=self.page.get_by_role('dialog')
@@ -345,6 +348,8 @@ class PaymentLayout(bp.BusinessPartnerBrowserTests):
         d.locator('#pt-code').fill('SWITCHT'); d.locator('#pt-name').fill('Switch term')
         active=switch(d,'#pt-active',True); active.click(); switch(d,'#pt-active',False)
         term=save(d,'POST','/payment-terms',{'isActive':False})
+        expect(w.get_by_text('Switch term',exact=False)).to_have_count(0)
+        w.locator('#payments-status').click(); self.page.get_by_role('option',name='Tutti gli stati',exact=True).click()
         expect(w.get_by_text('Switch term',exact=False)).to_be_visible()
         read('/payment-terms',term,{'isActive':False})
         w.get_by_role('button',name='Modifica Switch term',exact=True).click(); d=self.page.get_by_role('dialog')

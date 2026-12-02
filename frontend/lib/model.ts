@@ -30,6 +30,7 @@ export function siteAddress(row: Row, locale: string): string {
 }
 export const navigationSections = [
   {label: "masterData", keys: ["business-partners", "payments", "catalog"]},
+  {label: "commercial", keys: ["pricing"]},
   {label: "organization", keys: ["tenants", "companies", "sites", "sales-organizations", "purchasing-organizations"]},
   {label: "warehouse", keys: ["warehouse-types", "warehouses", "warehouse-locations"]},
   {label: "administration", keys: ["settings", "users", "groups", "roles", "permissions"]},
@@ -38,7 +39,7 @@ export const navigationSections = [
 export const settingsRoute = {key: "settings"} as const;
 export const settingsCatalogs = ["countries", "cities"];
 export function isCurrentPermission(row: Row): boolean {
-  return !["settings.read", "settings.create", "settings.update", "settings.delete"].includes(String(row.code ?? ""));
+  return !["settings.read", "settings.create", "settings.update", "settings.delete", "pricing.item_groups.read", "pricing.item_groups.manage"].includes(String(row.code ?? ""));
 }
 export const partnerSettingsParents: Record<string, string> = {
   "settings-master-data": "settings",
@@ -70,9 +71,45 @@ export const taxRouteParents: Record<string, string> = {
   "tax-determination": "tax-management",
 };
 export const taxRoutes = Object.keys(taxRouteParents);
+export const pricingAssignmentResources = ["pricing-price-list-assignments", "pricing-policy-assignments"] as const;
+export const pricingResources = ["pricing-price-lists", "pricing-policies", ...pricingAssignmentResources, "pricing-settings", "pricing-simulator"];
+export const pricingRoutes = ["pricing", "pricing-assignments", ...pricingResources];
+const pricingPermissions: Record<string, {prefix: string; actions: string[]}> = {
+  "pricing-price-lists": {prefix: "pricing.price_lists", actions: ["read", "create", "update", "activate", "deactivate", "archive"]},
+  "pricing-settings": {prefix: "pricing.settings", actions: ["read", "update"]},
+  "pricing-price-list-items": {prefix: "pricing.price_list_items", actions: ["read", "create", "update", "delete"]},
+  "pricing-price-versions": {prefix: "pricing.price_versions", actions: ["publish", "close", "cancel"]},
+  "pricing-policies": {prefix: "pricing.policies", actions: ["read", "create", "update", "activate", "deactivate", "archive"]},
+  "pricing-conditions": {prefix: "pricing.conditions", actions: ["read", "create", "update", "delete", "publish", "close", "cancel"]},
+  "pricing-price-list-assignments": {prefix: "pricing.price_list_assignments", actions: ["read", "create", "update", "delete", "publish", "close", "cancel"]},
+  "pricing-policy-assignments": {prefix: "pricing.policy_assignments", actions: ["read", "create", "update", "delete", "publish", "close", "cancel"]},
+  "pricing-simulator": {prefix: "pricing.determination", actions: ["execute", "simulate", "trace"]},
+  "pricing-calculation": {prefix: "pricing.calculation", actions: ["execute", "simulate", "breakdown.read"]},
+};
+function permissionParts(code: string) {
+  if (code === "pricing.calculation.breakdown.read") return ["pricing-calculation", "breakdown.read"];
+  const [prefix, action] = [code.slice(0, code.lastIndexOf(".")), code.slice(code.lastIndexOf(".") + 1)];
+  const pricing = Object.entries(pricingPermissions).find(([, entry]) => entry.prefix === prefix);
+  return pricing ? [pricing[0], action] : code.split(".");
+}
+export function pricingPermission(resource: string, action: string) {
+  const entry = Object.hasOwn(pricingPermissions, resource) ? pricingPermissions[resource] : undefined;
+  return entry?.actions.includes(action) ? `${entry.prefix}.${action}` : null;
+}
 export const routeParents: Record<string, string> = {
   ...taxRouteParents,
   ...catalogRouteParents,
+  "pricing-price-lists": "pricing",
+  "pricing-settings": "pricing",
+  "pricing-simulator": "pricing",
+  "pricing-calculation": "pricing-simulator",
+  "pricing-price-list-items": "pricing-price-lists",
+  "pricing-price-versions": "pricing-price-lists",
+  "pricing-policies": "pricing",
+  "pricing-conditions": "pricing-policies",
+  "pricing-assignments": "pricing",
+  "pricing-price-list-assignments": "pricing-assignments",
+  "pricing-policy-assignments": "pricing-assignments",
   "settings-system": "settings",
   "currencies": "settings-system",
   "payment-methods": "payments",
@@ -103,12 +140,12 @@ export function groupPermissions(rows: Row[]): PermissionDomain[] {
   const unique = [...new Map(rows.filter(isCurrentPermission).map(row => [row.id, row])).values()];
   const standard = ["read", "create", "update", "delete"];
   const actionRank = (row: Row) => {
-    const rank = standard.indexOf(String(row.code ?? "").split(".")[1]);
+    const rank = standard.indexOf(permissionParts(String(row.code ?? ""))[1]);
     return rank < 0 ? standard.length : rank;
   };
   const byResource = new Map<string, Row[]>();
   for (const row of unique) {
-    const resource = String(row.code ?? "").split(".")[0] || "other";
+    const resource = permissionParts(String(row.code ?? ""))[0] || "other";
     byResource.set(resource, [...(byResource.get(resource) ?? []), row]);
   }
   for (const entries of byResource.values()) entries.sort((a, b) =>
@@ -138,15 +175,16 @@ export function groupPermissions(rows: Row[]): PermissionDomain[] {
 type PermissionMessages = {resources: Record<string, string>; permissionActions: Record<string, string>; app?: Record<string, string>};
 export function permissionLabel(row: Row, messages: PermissionMessages): string {
   const code = String(row.code ?? "");
-  const [resource, action] = code.split(".");
-  if (!resource || !action || code !== `${resource}.${action}` || resource === "tenants" ||
+  const [resource, action] = permissionParts(code);
+  if (!resource || !action || code !== (pricingPermission(resource, action) ?? `${resource}.${action}`) || resource === "tenants" ||
       !can({isSuperAdmin: true, tenantId: null, permissions: []}, resource, action)) return code;
-  const label = resource.endsWith("-profiles") && resource.startsWith("tax-") && ["assign", "schedule"].includes(action)
-    ? `${action}_profile` : resource.endsWith("-classifications") && action === "install_templates" ? "install_classification_templates" : action;
+  const label = resource === "pricing-calculation" ? `${action.replaceAll('.', '_')}_pricing_calculation` : resource === "pricing-simulator" ? `${action}_pricing` : resource === "pricing-price-versions" ? `${action}_price_version` : resource === "pricing-conditions" && ["publish", "close", "cancel"].includes(action) ? `${action}_condition` : resource.endsWith("-profiles") && resource.startsWith("tax-") && ["assign", "schedule"].includes(action)
+    ? `${action}_profile` : resource.endsWith("-classifications") && action === "install_templates" ? "install_classification_templates" :
+      pricingAssignmentResources.some(key => key === resource) && ["publish", "close", "cancel"].includes(action) ? `${action}_assignment` : action;
   return `${messages.resources[resource]} · ${messages.permissionActions[label]}`;
 }
 export function permissionMatches(row: Row, query: string, messages: PermissionMessages[]): boolean {
-  const resource = String(row.code ?? "").split(".")[0];
+  const resource = permissionParts(String(row.code ?? ""))[0];
   const path = navigationPath(resource);
   const domain = navigationSections.find(section => section.keys.includes(path[0]))?.label ?? "otherPermissions";
   return [String(row.code ?? ""), ...messages.flatMap((locale) => [permissionLabel(row, locale), locale.app?.[domain] ?? "", ...path.map(key =>
@@ -182,6 +220,7 @@ export function formatFieldValue(
   return String(value);
 }
 export const resourceKeys = [
+  ...Object.keys(pricingPermissions),
   ...taxResources,
   "tax-calculation",
   "tax-item-profiles",
@@ -221,6 +260,10 @@ export function can(
   row?: Row | null,
 ) {
   if (!resourceKeys.includes(resource)) return false;
+  if (Object.hasOwn(pricingPermissions, resource)) {
+    const permission = pricingPermission(resource, action);
+    return permission !== null && (session.isSuperAdmin && session.tenantId === null || session.permissions.includes(permission));
+  }
   if (resource === "payments") return false;
   if (["tax-types", "tax-nature-codes", "tax-regimes"].includes(resource) && action !== "read") return false;
   if (resource === "company-tax-configurations" && !["read", "create", "update", "activate", "suspend", "register", "close", "assign_regime", "schedule_regime"].includes(action)) return false;

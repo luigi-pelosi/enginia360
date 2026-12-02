@@ -14,7 +14,7 @@ import {Table, TableHeader, TableBody, TableRow, TableHead, TableCell} from "@/c
 import {Alert, AlertDescription} from "@/components/ui/alert";
 import {api, ApiError} from "@/lib/api";
 import type {PartnerNumbering} from "@/components/business-partner-numbering";
-import {can, countryLabel, type Row, type Session} from "@/lib/model";
+import {can, countryLabel, pricingAssignmentResources, type Row, type Session} from "@/lib/model";
 import {countryCodes} from "@/lib/country-codes";
 import {AddressAutocomplete, addressSelection, type AddressField, type AddressSuggestion} from "@/components/address-autocomplete";
 import {Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter} from "@/components/ui/dialog";
@@ -25,6 +25,7 @@ import {CompanyBusinessPartners} from "@/components/company-business-partners";
 
 import type {TaxProfileDraft} from '@/lib/tax-profiles';
 const TaxProfiles=lazy(()=>import('@/components/tax-profiles').then(module=>({default:module.TaxProfiles})));
+const PricingPartnerAssignments = lazy(() => import('@/components/pricing-partner-assignments').then(module => ({default: module.PricingPartnerAssignments})));
 type Props = {session: Session; scope: (path: string) => string; onError: (error: unknown) => string; heading?: ReactNode; tenantId?: string | null};
 function storageKey(session: Session, tenantId?: string | null) {
   const tenant = session.isSuperAdmin ? tenantId : session.tenantId;
@@ -72,29 +73,33 @@ export function BusinessPartnerWorkspace({session, scope, onError, heading, tena
   const key = storageKey(session, tenantId);
   const [restoredKey, setRestoredKey] = useState<string | null | undefined>(undefined);
   const [companyView, setCompanyView] = useState(false);
+  const [status, setStatus] = useState("ALL");
+  const listStatuses = ["ALL", "ACTIVE", "DRAFT", "BLOCKED", "ARCHIVED"];
+  const statusLabels = useTranslations("pricing");
   const activeCompanyView = companyView && companyPartnerReadable(session);
   useEffect(() => {
     const stored = readState(key);
     setSearch(typeof stored?.search === "string" ? stored.search : "");
     setQuery(typeof stored?.search === "string" ? stored.search : "");
     setPage(Number.isSafeInteger(stored?.page) && stored.page > 0 ? stored.page : 1);
+    setStatus(listStatuses.includes(stored?.status) ? stored.status : "ALL");
     setCompanyView(stored?.companyView === true && companyPartnerReadable(session));
     const id = stored?.editor?.id;
     setEditor(stored?.editor && (id === null ? can(session, "business-partners", "create") : typeof id === "string" && can(session, "business-partners", "read")) ? {id} : null);
     setRestoredKey(key);
   }, [key]);
-  useEffect(() => {if (restoredKey === key) writeState(key, {...readState(key), search, page, editor, companyView});}, [key, restoredKey, search, page, editor, companyView]);
+  useEffect(() => {if (restoredKey === key) writeState(key, {...readState(key), search, page, editor, companyView, status});}, [key, restoredKey, search, page, editor, companyView, status]);
   useEffect(() => {if (restoredKey !== key || search === query) return; const timer = setTimeout(() => {setQuery(search); setPage(1);}, 300); return () => clearTimeout(timer);}, [search, query, key, restoredKey]);
   useEffect(() => {
     let alive = true; const controller = new AbortController();
-    if (!readable || activeCompanyView) {setLoading(false); return;}
+    if (restoredKey !== key || !readable || activeCompanyView) {setLoading(false); return;}
     setLoading(true); setError("");
-    api<Result>(scope(`/data/business-partners?page=${page}&pageSize=25&search=${encodeURIComponent(query)}`), "GET", undefined, {signal: controller.signal})
-      .then(data => {if (alive) {setResult(data); if (!data.items.length && page > 1) setPage(page - 1);}})
+    api<Result>(scope(`/data/business-partners?page=${page}&pageSize=25&search=${encodeURIComponent(query)}&status=${status}`), "GET", undefined, {signal: controller.signal})
+      .then(data => {if (alive) {setResult(data); if (!data.items.length && page > 1) setPage(Math.max(1, Math.ceil(data.total / 25)));}})
       .catch(e => {if (alive) {setResult({items: [], total: 0, page, pageSize: 25}); setError(onError(e));}})
       .finally(() => {if (alive) setLoading(false);});
     return () => {alive = false; controller.abort();};
-  }, [session, scope, page, query, revision, onError, readable, activeCompanyView]);
+  }, [session, scope, page, query, revision, onError, readable, activeCompanyView, status, restoredKey, key]);
   if (editor) {
     const content = <BusinessPartnerEditor {...{session, scope, onError, tenantId}} id={editor.id} onClose={() => setEditor(null)} onSaved={() => {setEditor(null); setSaved(true); setRevision(v => v + 1);}} />;
     return heading ? <div className="space-y-4"><div className="page-heading">{heading}</div>{content}</div> : content;
@@ -106,7 +111,9 @@ export function BusinessPartnerWorkspace({session, scope, onError, heading, tena
     {companyPartnerReadable(session) && <div className="flex flex-wrap gap-2"><Button type="button" variant={!companyView ? "default" : "outline"} data-action="partner-identity-view" aria-pressed={!companyView} onClick={() => setCompanyView(false)}>{t("identity")}</Button><Button type="button" variant={companyView ? "default" : "outline"} data-action="partner-company-view" aria-pressed={companyView} onClick={() => setCompanyView(true)}>{t("byCompany")}</Button></div>}
     {companyView && companyPartnerReadable(session) && <CompanyBusinessPartners {...{session, scope, onError}} recoveryKey={key} onOpenPartner={id => {setSaved(false); setEditor({id});}} />}
     {readable && !activeCompanyView && <Card className="gap-0 overflow-hidden py-0">
-      <div className="table-toolbar"><Input aria-label={t("search")} placeholder={t("search")} value={search} onChange={e => setSearch(e.target.value)} /><span className="shrink-0 text-sm">{result.total} {a("records", {count: result.total})}</span><Button variant="ghost" size="icon" aria-label={a("refresh")} disabled={loading} onClick={() => setRevision(v => v + 1)}><RefreshCw size={16} /></Button></div>
+      <div className="table-toolbar"><Input aria-label={t("search")} placeholder={t("search")} value={search} onChange={e => setSearch(e.target.value)} />
+        <div className="flex shrink-0 items-center gap-2"><Label htmlFor="bp-list-status">{t("status")}</Label><Select value={status} onValueChange={value => {if (listStatuses.includes(value)) {setStatus(value); setPage(1);}}}><SelectTrigger id="bp-list-status"><SelectValue /></SelectTrigger><SelectContent>{listStatuses.map(value => <SelectItem key={value} value={value}>{value === "ALL" ? statusLabels("allStatuses") : t(value)}</SelectItem>)}</SelectContent></Select></div>
+        <span className="shrink-0 text-sm">{result.total} {a("records", {count: result.total})}</span><Button variant="ghost" size="icon" aria-label={a("refresh")} disabled={loading} onClick={() => setRevision(v => v + 1)}><RefreshCw size={16} /></Button></div>
       <div className="table-scroll" aria-busy={loading}><Table><TableHeader><TableRow>{["code", "displayName", "kind", "status"].map(key => <TableHead key={key} kind={key === "status" ? "status" : "text"}>{t(key)}</TableHead>)}<TableHead kind="actions" className={actionColumnClassName}>{a("actions")}</TableHead></TableRow></TableHeader>
         <TableBody>{!result.items.length ? <TableRow><TableCell colSpan={5}><p className="table-empty" role="status">{loading ? a("loading") : a("empty")}</p></TableCell></TableRow> : result.items.map(row => {
           const name = String(row.legal_name || [row.first_name, row.last_name].filter(Boolean).join(" ") || row.code);
@@ -162,12 +169,12 @@ export function BusinessPartnerEditor({session, scope, onError, id, onClose, onS
   const key = storageKey(session, tenantId);
   const [recoveryReady, setRecoveryReady] = useState(false);
   const recovery = useRef<any>(null);
-  const [currentTab,setCurrentTab]=useState<"general"|"companies"|"taxation">(()=>{const saved=readState(key)?.taxProfileTab;return saved?.id===id&&(saved?.tab==='taxation'||saved?.tab==='companies')?saved.tab:'general';});
+  const [currentTab,setCurrentTab]=useState<"general"|"companies"|"taxation"|"conditions">(()=>{const saved=readState(key)?.taxProfileTab;return saved?.id===id&&(saved?.tab==='taxation'||saved?.tab==='companies'||saved?.tab==='conditions')?saved.tab:'general';});
   useEffect(()=>{if(recoveryReady)writeState(key,{...readState(key),taxProfileTab:{id,tab:currentTab}});},[key,id,recoveryReady,currentTab]);
   function clearRecovery() {const stored = readState(key); if (stored) writeState(key, {...stored, editor: null, draft: null, taxProfileTab:null});if(!id){try{const taxKey=`tax-profiles:v1:${encodeURIComponent(session.id)}:${encodeURIComponent(session.isSuperAdmin?tenantId??'':session.tenantId??'')}:partner:new`;if(!readState(taxKey)?.pending)sessionStorage.removeItem(taxKey);}catch{/* Preserve unreadable recovery markers. */}}}
   useEffect(() => {
     const saved = readState(key)?.draft;
-    if (saved?.id === id && (saved?.currentTab === "taxation" || saved?.currentTab === "companies")) setCurrentTab(saved.currentTab);
+    if (saved?.id === id && (saved?.currentTab === "taxation" || saved?.currentTab === "companies" || saved?.currentTab === "conditions")) setCurrentTab(saved.currentTab);
     if (editable && !id && saved?.id === null) {
       setVerificationId(typeof saved.verificationId === "string" ? saved.verificationId : null);
       setCreateUncertain(Boolean(saved.createUncertain));
@@ -357,7 +364,7 @@ export function BusinessPartnerEditor({session, scope, onError, id, onClose, onS
   };
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    if (related || removal || !editable || loading || busy || locked.current || (id && expectedVersion === null)) return;
+    if (activeTab === "conditions" || related || removal || !editable || loading || busy || locked.current || (id && expectedVersion === null)) return;
     const pendingCreate = !id && readState(key)?.draft;
     if (pendingCreate?.id === null && (pendingCreate.createUncertain || pendingCreate.verificationId) && !verificationId && (!recoveryReady || !createUncertain)) return;
     if (verificationId) {
@@ -399,7 +406,9 @@ export function BusinessPartnerEditor({session, scope, onError, id, onClose, onS
   }
   const taxVisible=id?can(session,"tax-partner-profiles","read"):editable&&can(session,"tax-partner-profiles","assign");
   const companiesVisible = Boolean(id) && companyPartnerReadable(session);
-  const tabs = (["general", "companies", "taxation"] as const).filter(tab => tab === "general" || (tab === "companies" ? companiesVisible : taxVisible));
+  const pricingTenant = session.isSuperAdmin ? tenantId : session.tenantId;
+  const conditionsVisible = Boolean(id && pricingTenant) && can(session, "business-partners", "read") && pricingAssignmentResources.some(resource => can(session, resource, "read"));
+  const tabs = (["general", "companies", "taxation", "conditions"] as const).filter(tab => tab === "general" || (tab === "companies" ? companiesVisible : tab === "taxation" ? taxVisible : conditionsVisible));
   const activeTab = tabs.includes(currentTab) ? currentTab : "general";
   return <form onSubmit={save} onInvalidCapture={event => {if (activeTab !== "general" && (event.target as HTMLElement).closest("#bp-panel-general")) {event.preventDefault(); const input = event.target as HTMLInputElement; setCurrentTab("general"); setTimeout(() => input.reportValidity(), 0);}}} className="space-y-5" aria-busy={loading || busy}>
     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-semibold">{id ? a(editable ? "edit" : "details") : t("new")}</h2><Button type="button" variant="outline" disabled={busy || (createUncertain && !verificationId)} onClick={() => {clearRecovery(); onClose();}}>{a(editable ? "cancel" : "close")}</Button></div>
@@ -409,7 +418,7 @@ export function BusinessPartnerEditor({session, scope, onError, id, onClose, onS
       event.preventDefault();
       const index = tabs.indexOf(tab), next = event.key === "Home" ? tabs[0] : event.key === "End" ? tabs[tabs.length - 1] : tabs[(index + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
       setCurrentTab(next); event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`#bp-tab-${next}`)?.focus();
-    }}>{tab === "taxation" ? tax("title") : tab === "companies" ? companies("title") : t("identity")}</Button>)}</div>}
+    }}>{tab === "taxation" ? tax("title") : tab === "companies" ? companies("title") : tab === "conditions" ? (locale === "it" ? "Condizioni commerciali" : "Commercial conditions") : t("identity")}</Button>)}</div>}
     {activeTab==="taxation"&&taxVisible&&<div role="tabpanel" id="bp-panel-taxation" aria-labelledby="bp-tab-taxation"><Suspense fallback={<p>{a("loading")}</p>}><TaxProfiles key={`${key}:taxation:${id??"new"}`} kind="partner" subjectId={id} session={session} tenantId={tenantId??session.tenantId??""} scope={scope} onError={onError} staged={draft.taxProfiles??[]} onStagedChange={taxProfiles=>{if(!id&&!baseDisabled)setDraft(current=>({...current,taxProfiles}));}} disabled={id?loading||busy||Boolean(verificationId||createUncertain):baseDisabled}/></Suspense></div>}
     <div id="bp-panel-general" role="tabpanel" aria-labelledby={tabs.length > 1 ? "bp-tab-general" : undefined} hidden={activeTab !== "general"} className="space-y-5">
     {loading ? <p role="status">{a("loading")}</p> : <Card className="p-4 sm:p-6"><h3 className="font-semibold">{t("identity")}</h3><div className="grid gap-4 sm:grid-cols-2">
@@ -420,7 +429,7 @@ export function BusinessPartnerEditor({session, scope, onError, id, onClose, onS
     {!loading && (["tax", "address", "contact"] as const).map(kind => {
       const rows = kind === "tax" ? draft.tax_identifiers : kind === "address" ? draft.addresses : draft.contact_channels;
       const columns = kind === "tax" ? ["country", "identifierType", "identifierValue"] : kind === "address" ? ["label", "address", "country", "usages"] : ["channelType", "contactValue", "purpose", "primary"];
-      return <Card key={kind} className="gap-3 p-4 sm:p-6"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">{t(kind === "tax" ? "taxIdentifiers" : kind === "address" ? "addresses" : "contacts")}</h3>{editable && <Button type="button" variant="outline" size="sm" data-action={`add-${kind}`} disabled={baseDisabled || Boolean(related || removal)} onClick={() => openRelated(kind, rows.length, "add")}><Plus size={16} />{t(kind === "tax" ? "addTax" : kind === "address" ? "addAddress" : "addContact")}</Button>}</div>
+      return <Card key={kind} className="gap-3 p-4 sm:p-6"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">{t(kind === "tax" ? "taxIdentifiers" : kind === "address" ? "addresses" : "contacts")}</h3>{editable && <Button type="button" variant="outline" size="icon" aria-label={t(kind === "tax" ? "addTax" : kind === "address" ? "addAddress" : "addContact")} title={t(kind === "tax" ? "addTax" : kind === "address" ? "addAddress" : "addContact")} data-action={`add-${kind}`} disabled={baseDisabled || Boolean(related || removal)} onClick={() => openRelated(kind, rows.length, "add")}><Plus size={16} aria-hidden /></Button>}</div>
         <div className="overflow-x-auto"><Table data-bp-related-table={kind}><colgroup><col span={columns.length} /><col className="w-[120px]" /></colgroup><TableHeader><TableRow>{columns.map(column => <TableHead key={column} kind={column === "primary" ? "status" : "text"}>{t(column)}</TableHead>)}<TableHead kind="actions" data-bp-actions="header" className={actionColumnClassName}>{a("actions")}</TableHead></TableRow></TableHeader><TableBody>
           {!rows.length && <TableRow><TableCell colSpan={columns.length + 1} className="text-muted-foreground">{t(kind === "tax" ? "noTax" : kind === "address" ? "noAddresses" : "noContacts")}</TableCell></TableRow>}
           {rows.map((row, index) => <TableRow key={index}>
@@ -437,6 +446,11 @@ export function BusinessPartnerEditor({session, scope, onError, id, onClose, onS
     {companiesVisible && <div id="bp-panel-companies" role="tabpanel" aria-labelledby="bp-tab-companies" hidden={activeTab !== "companies"}>
       {!loading && id && <BusinessPartnerCompanies key={id} businessPartnerId={id} {...{session, scope, onError}} />}
     </div>}
+    {activeTab === "conditions" && id && pricingTenant && <div id="bp-panel-conditions" role="tabpanel" aria-labelledby="bp-tab-conditions">
+      {loading ? <p role="status">{a("loading")}</p> : expectedVersion !== null && <Suspense fallback={<p role="status">{a("loading")}</p>}>
+        <PricingPartnerAssignments key={JSON.stringify([session.id, pricingTenant, id])} businessPartnerId={id} {...{session, scope, onError}} />
+      </Suspense>}
+    </div>}
     {related && <Dialog open onOpenChange={open => {if (!open && !busy && !locked.current) {setRelated(null); setFieldError(null);}}}><DialogContent data-bp-related-editor={related.kind} className="sm:max-w-3xl max-h-[90dvh] overflow-y-auto">
       <DialogHeader><DialogTitle>{related.mode === "add" ? a("add") : a(related.mode)} — {rowLabel(related.kind, related.index)}</DialogTitle><DialogDescription>{t(id ? "relatedSaveHint" : "relatedDraftHint")}</DialogDescription></DialogHeader>
       <form data-bp-related-form onSubmit={applyRelated} className="space-y-4">{rowFields()}<DialogFooter><Button type="button" variant="outline" data-action="cancel-related" disabled={busy} onClick={() => {if (!busy && !locked.current) {setRelated(null); setFieldError(null);}}}>{a(related.mode === "details" ? "close" : "cancel")}</Button>{related.mode !== "details" && <Button type="submit" data-action="apply-related" disabled={baseDisabled}>{id ? a("save") : t("applyRelated")}</Button>}</DialogFooter></form>
@@ -444,6 +458,6 @@ export function BusinessPartnerEditor({session, scope, onError, id, onClose, onS
     {removal && <AlertDialog open onOpenChange={open => {if (!open && !busy && !locked.current) setRemoval(null);}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{a("remove")} — {rowLabel(removal.kind, removal.index)}</AlertDialogTitle><AlertDialogDescription>{t(id ? "removeRelatedSavedHint" : "removeRelatedHint", {row: rowLabel(removal.kind, removal.index)})}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel type="button" data-action="cancel-remove-related" disabled={busy} onClick={() => {if (!busy && !locked.current) setRemoval(null);}}>{a("cancel")}</AlertDialogCancel><AlertDialogAction type="button" data-action="confirm-remove-related" disabled={baseDisabled} onClick={removeRelated}>{a("remove")}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>}
     {createUncertain && !verificationId && <p role="alert" className="text-sm text-destructive">{a("createUncertain")}</p>}
     {verificationId && <p role="status" className="text-sm text-muted-foreground">{t("verificationHint")}</p>}
-    {editable && <div className="sticky bottom-0 z-10 flex justify-end border-t bg-background/95 py-3"><Button type="submit" disabled={loading || busy || Boolean(related || removal) || Boolean(id && expectedVersion === null) || (createUncertain && !verificationId)}>{busy ? a("loading") : verificationId ? t("verifySaved") : a("save")}</Button></div>}
+    {editable && activeTab !== "conditions" && <div className="sticky bottom-0 z-10 flex justify-end border-t bg-background/95 py-3"><Button type="submit" disabled={loading || busy || Boolean(related || removal) || Boolean(id && expectedVersion === null) || (createUncertain && !verificationId)}>{busy ? a("loading") : verificationId ? t("verifySaved") : a("save")}</Button></div>}
   </form>;
 }

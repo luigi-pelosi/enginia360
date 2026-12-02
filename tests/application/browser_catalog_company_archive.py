@@ -3,16 +3,17 @@ from urllib.parse import urlsplit
 from browser_catalog_companies import CatalogCompaniesBrowser,control
 from catalog_items_helpers import fixture
 
-BROWSER_CASES=('test_archive_confirmation_disables_companies_and_default_hides_them','test_english_enabled_default_explicit_filters_refresh_and_menu_reset','test_lost_archive_response_keeps_single_atomic_commit')
+BROWSER_CASES=('test_archive_confirmation_disables_companies_without_hiding_them','test_english_all_statuses_default_explicit_filters_refresh_and_menu_reset','test_lost_archive_response_keeps_single_atomic_commit')
 class CatalogCompanyArchiveBrowser(CatalogCompaniesBrowser):
     def start_archive(self,item):
         from playwright.sync_api import expect
         self.login();self.navigate();self.open(item);self.field('status').click();self.page.get_by_role('option',name='Archiviato',exact=True).click()
         control(self.dialog(),'item-save').click();confirmation=self.page.get_by_test_id('catalog-item-archive-confirm');expect(confirmation).to_be_visible();return confirmation
     def filter(self,value):
-        self.page.locator('#company-catalog-enabled').click();self.page.get_by_role('option',name=self.messages['catalogCompanies'][value],exact=True).click()
+        label=self.messages['pricing']['allStatuses'] if value=='ALL' else self.messages['catalogCompanies'][value]
+        self.page.locator('#company-catalog-enabled').click();self.page.get_by_role('option',name=label,exact=True).click()
     def rows(self):return self.page.locator('#company-catalog-table tr[data-company-id]')
-    def test_archive_confirmation_disables_companies_and_default_hides_them(self):
+    def test_archive_confirmation_disables_companies_without_hiding_them(self):
         from playwright.sync_api import expect
         item=self.case.item();a=self.api_case.config(self.a,item);b=self.api_case.config(self.b,item)
         confirmation=self.start_archive(item);self.assertEqual(self.mutations,[])
@@ -26,18 +27,19 @@ class CatalogCompanyArchiveBrowser(CatalogCompaniesBrowser):
             row=self.api_case.read_config(company,item);self.assertFalse(row['is_enabled']);self.assertEqual(row['version'],old['version']+1)
             for key in ('is_sellable','is_purchasable','track_stock','default_sales_uom_id','default_purchase_uom_id'):self.assertEqual(row[key],old[key])
         self.assertEqual(len(self.mutations),1);self.assertEqual(self.company_writes,[])
-        self.navigate_company_catalog();expect(self.page.locator('#company-catalog-enabled')).to_contain_text(self.messages['catalogCompanies']['ENABLED']);expect(self.rows()).to_have_count(0)
+        self.navigate_company_catalog();expect(self.page.locator('#company-catalog-enabled')).to_contain_text(self.messages['pricing']['allStatuses']);expect(self.rows()).to_have_count(2)
+        self.filter('ENABLED');expect(self.rows()).to_have_count(0)
         self.filter('DISABLED');expect(self.rows()).to_have_count(2)
         for row in self.rows().all():expect(row).to_contain_text(self.messages['catalogCompanies']['ARCHIVED']);expect(row).to_contain_text(self.messages['catalogCompanies']['DISABLED'])
         self.page.reload(wait_until='networkidle');expect(self.rows()).to_have_count(2)
-    def test_english_enabled_default_explicit_filters_refresh_and_menu_reset(self):
+    def test_english_all_statuses_default_explicit_filters_refresh_and_menu_reset(self):
         from playwright.sync_api import expect
         enabled=self.case.item();disabled=self.case.item();self.api_case.config(self.a,enabled);self.api_case.config(self.b,disabled,{'is_enabled':False})
-        self.login('en');self.navigate_company_catalog();expect(self.rows()).to_have_count(1);expect(self.page.locator('#company-catalog-enabled')).to_contain_text('Enabled')
-        self.filter('ALL');expect(self.rows()).to_have_count(2);self.page.reload(wait_until='networkidle');expect(self.rows()).to_have_count(2)
+        self.login('en');self.navigate_company_catalog();expect(self.rows()).to_have_count(2);expect(self.page.locator('#company-catalog-enabled')).to_contain_text('All statuses')
+        self.filter('ENABLED');expect(self.rows()).to_have_count(1);expect(self.rows().first).to_have_attribute('data-item-id',enabled['id'])
         self.filter('DISABLED');expect(self.rows()).to_have_count(1);expect(self.rows().first).to_have_attribute('data-item-id',disabled['id'])
         self.page.reload(wait_until='networkidle');expect(self.page.locator('#company-catalog-enabled')).to_contain_text('Disabled');expect(self.rows()).to_have_count(1)
-        self.navigate_company_catalog();expect(self.page.locator('#company-catalog-enabled')).to_contain_text('Enabled');expect(self.rows()).to_have_count(1);expect(self.rows().first).to_have_attribute('data-item-id',enabled['id'])
+        self.navigate_company_catalog();expect(self.page.locator('#company-catalog-enabled')).to_contain_text('All statuses');expect(self.rows()).to_have_count(2)
         self.assertEqual(self.mutations,[]);self.assertEqual(self.company_writes,[])
     def test_lost_archive_response_keeps_single_atomic_commit(self):
         from playwright.sync_api import expect

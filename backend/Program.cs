@@ -17,7 +17,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
-var builder = WebApplication.CreateBuilder(args.Length > 0 && args[0] is "bootstrap" or "self-test" or "self-test-tax" or "self-test-tax-classification" or "self-test-company-tax" or "self-test-tax-determination" or "self-test-tax-calculation" or "self-test-site-addresses" or "import-geography" or "self-test-geography" ? [] : args);
+var builder = WebApplication.CreateBuilder(args.Length > 0 && args[0] is "bootstrap" or "self-test" or "self-test-pricing" or "self-test-tax" or "self-test-tax-classification" or "self-test-company-tax" or "self-test-tax-determination" or "self-test-tax-calculation" or "self-test-site-addresses" or "import-geography" or "self-test-geography" ? [] : args);
 builder.WebHost.ConfigureKestrel(k => { k.Limits.MaxRequestBodySize=65536; k.Limits.RequestHeadersTimeout=TimeSpan.FromSeconds(15); });
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
@@ -34,6 +34,7 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     o.Events.OnRedirectToAccessDenied = c => { c.Response.StatusCode=403; return Task.CompletedTask; };
 });
 PermissionCatalog.Configure(builder.Services);
+builder.Services.AddScoped<Enginia360.Modules.PricingManagement.ItemPricingEligibilityReader, Enginia360.Modules.Catalog.CatalogPricingEligibilityReader>();
 var app = builder.Build();
 if (args.Length > 0 && args[0] == "bootstrap")
 {
@@ -51,6 +52,7 @@ if (args.Length > 0 && args[0] == "import-geography")
 if (args.Length > 0 && args[0] == "self-test-geography") { GeographySelfTests.Run(app.Services); return; }
 if (args.Length > 0 && args[0] == "self-test-bp-phase2") { await BusinessPartnerPhase2Tests.Run(builder.Configuration.GetConnectionString("Database")!); return; }
 if (args.Length > 0 && args[0] == "self-test") { SelfTests.Run(app.Services); return; }
+if (args.Length > 0 && args[0] == "self-test-pricing") { await Enginia360.Verification.PricingManagement.PricingSelfTests.Run(app.Services); return; }
 if (args.Length > 0 && args[0] == "self-test-tax") { Enginia360.Verification.TaxManagement.TaxSelfTests.Run(); return; }
 if (args.Length > 0 && args[0] == "self-test-tax-classification") { Enginia360.Verification.TaxManagement.ClassificationSelfTests.Run(); return; }
 if (args.Length > 0 && args[0] == "self-test-company-tax") { Enginia360.Verification.TaxManagement.CompanyTaxSelfTests.Run(); return; }
@@ -63,7 +65,8 @@ if (!Uri.TryCreate(origin,UriKind.Absolute,out var originUri) || originUri.GetLe
 app.Use(async (ctx,next) => {
     // Il calcolo multi-riga ha un limite dedicato; gli altri endpoint restano a 64 KiB.
     if (ctx.Request.Method == "POST" && ctx.Request.Path is var calculationPath &&
-        (calculationPath == "/api/tax/calculations" || calculationPath == "/api/tax/calculations/simulate"))
+        (calculationPath == "/api/tax/calculations" || calculationPath == "/api/tax/calculations/simulate" ||
+         calculationPath == "/api/pricing/calculation/batch"))
     {
         var bodyLimit = ctx.Features.Get<IHttpMaxRequestBodySizeFeature>();
         if (bodyLimit is {IsReadOnly: false}) bodyLimit.MaxRequestBodySize = 1024 * 1024;
@@ -81,6 +84,7 @@ app.Use(async (ctx,next) => {
             BadHttpRequestException e => (e.StatusCode,"validation_error"),
             JsonException => (400,"validation_error"),
             ArgumentException => (400,"validation_error"),
+            PostgresException { SqlState: "23514", ConstraintName: "pricing_assignment_target_in_use" } => (409,"pricing_assignment_target_in_use"),
             PostgresException p when p.SqlState is "23505" or "23503" or "23001" => (409,"conflict"),
             PostgresException p when p.SqlState is "23514" or "23502" or "22001" or "22P02" or "22P05" => (400,"validation_error"),
             DbUpdateException e when e.InnerException is PostgresException p && p.SqlState is "23505" or "23503" or "23001" => (409,"conflict"),
@@ -151,5 +155,6 @@ Enginia360.Modules.TaxManagement.CompanyTaxEndpoints.Map(app);
 Enginia360.Modules.TaxManagement.TaxRuleEndpoints.Map(app);
 Enginia360.Modules.TaxManagement.TaxDeterminationEndpoints.Map(app);
 Enginia360.Modules.TaxManagement.TaxCalculationEndpoints.Map(app);
+Enginia360.Modules.PricingManagement.PricingEndpoints.Map(app);
 app.MapFallback("/api/{**path}",() => Results.Json(new {code="not_found"},statusCode:404));
 await app.RunAsync();

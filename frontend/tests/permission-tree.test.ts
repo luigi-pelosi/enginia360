@@ -7,7 +7,7 @@ test("groups the exact 60 catalog IDs by domain and action order, including oper
   assert.equal(typeof model.groupPermissions, "function", "permission grouping is available");
   const tree = model.groupPermissions(catalog);
   assert.deepEqual(tree.map(domain => [domain.key, domain.resources.flatMap(model.permissionRows).length]), [["masterData", 8], ["organization", 17], ["warehouse", 12], ["administration", 23]]);
-  assert.deepEqual(tree.flatMap(domain => domain.resources.map(resource => resource.key)), model.navigationSections.flatMap(section => section.keys).filter(key => !["tenants", "countries", "cities", "payments", "catalog"].includes(key)));
+  assert.deepEqual(tree.flatMap(domain => domain.resources.map(resource => resource.key)), model.navigationSections.flatMap(section => section.keys).filter(key => !["tenants", "countries", "cities", "payments", "catalog", "pricing"].includes(key)));
   const ids = tree.flatMap(domain => domain.resources.flatMap(model.permissionRows).map(row => row.id));
   assert.equal(ids.length, 60);
   assert.equal(new Set(ids).size, 60);

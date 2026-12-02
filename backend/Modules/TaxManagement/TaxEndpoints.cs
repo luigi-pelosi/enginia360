@@ -111,10 +111,16 @@ public static class TaxEndpoints
     private static async Task<IResult> Types(HttpContext ctx,AppDb db)
     {
         await Gate(ctx,db,"tax-types.read");var (page,size)=Paging(ctx);var search=Search(ctx);
-        const string filter=" WHERE (@s='' OR strpos(lower(code||' '||name),lower(@s))>0)";
-        var total=Convert.ToInt64(await db.Scalar("SELECT count(*) FROM taxmanagement.tax_types"+filter,("s",search)));
-        var items=await Rows(db,"SELECT * FROM taxmanagement.tax_types"+filter+" ORDER BY code,id LIMIT @n OFFSET @o",("s",search),("n",size),("o",(page-1)*size));
+        var active=QueryActive(ctx);
+        const string filter=" WHERE (@s='' OR strpos(lower(code||' '||name),lower(@s))>0) AND (@active::boolean IS NULL OR is_active=@active)";
+        var total=Convert.ToInt64(await db.Scalar("SELECT count(*) FROM taxmanagement.tax_types"+filter,("s",search),("active",active)));
+        var items=await Rows(db,"SELECT * FROM taxmanagement.tax_types"+filter+" ORDER BY code,id LIMIT @n OFFSET @o",("s",search),("active",active),("n",size),("o",(page-1)*size));
         return Results.Ok(new {items,total,page,pageSize=size});
+    }
+    private static bool? QueryActive(HttpContext ctx)
+    {
+        if(!ctx.Request.Query.TryGetValue("is_active",out var value))return null;
+        TaxRules.Require(bool.TryParse(value,out var flag),"tax_invalid_field",field:"is_active");return flag;
     }
     private static async Task<IResult> Natures(HttpContext ctx,AppDb db)
     {
@@ -129,8 +135,7 @@ public static class TaxEndpoints
     private static async Task<IResult> List(HttpContext ctx,AppDb db)
     {
         var tenant=await Gate(ctx,db,"tax-codes.read");var (page,size)=Paging(ctx);var search=Search(ctx);
-        var type=QueryId(ctx,"tax_type_id");var country=QueryId(ctx,"country_id");bool? active=null;
-        if(ctx.Request.Query.ContainsKey("is_active")) {TaxRules.Require(bool.TryParse(ctx.Request.Query["is_active"],out var flag),"tax_invalid_field",field:"is_active");active=flag;}
+        var type=QueryId(ctx,"tax_type_id");var country=QueryId(ctx,"country_id");var active=QueryActive(ctx);
         const string filter=" WHERE r.tenant_id=@t AND (@s='' OR strpos(lower(r.code||' '||r.name),lower(@s))>0) AND (@type::uuid IS NULL OR r.tax_type_id=@type) AND (@country::uuid IS NULL OR r.country_id=@country) AND (@active::boolean IS NULL OR r.is_active=@active)";
         DateOnly? date=null;if(ctx.Request.Query.ContainsKey("date")) date=TaxRules.ParseDate(ctx.Request.Query["date"].ToString());
         var args=new (string Name,object? Value)[]{("t",tenant),("s",search),("type",type),("country",country),("active",active),("date",date),("n",size),("o",(page-1)*size)};
@@ -214,7 +219,7 @@ public static class TaxEndpoints
             foreach(var version in sorted) await InsertVersion(db,tenant,id,Security.State(ctx).User.Id,version);
         } catch(PostgresException e) when(e.SqlState=="23505") {throw new ApiException(409,"tax_code_exists");}
         catch(PostgresException e) when(e.SqlState=="23P01") {throw new ApiException(409,"tax_version_overlap");}
-        var after=await Detail(db,tenant,id);await Audit(ctx,db,tenant,id,action,new {before=(object?)null,after});return after;
+        var after=await Detail(db,tenant,id);await Audit(ctx,db,tenant,id,action,TaxAuditChanges.Creation(after));return after;
     }
     private static async Task<IResult> Create(HttpContext ctx,AppDb db,JsonElement body)
     {
@@ -247,10 +252,14 @@ public static class TaxEndpoints
             await db.Execute("UPDATE taxmanagement.tax_codes SET version=version+1,updated_at=clock_timestamp() WHERE tenant_id=@t AND id=@id",("t",tenant),("id",id));
         } catch(PostgresException e) when(e.SqlState=="23P01") {throw new ApiException(409,"tax_version_overlap");}
         var after=await Detail(db,tenant,id);
+        var persisted=(List<Dictionary<string,object?>>)after["versions"]!;
         var predecessor=before.SingleOrDefault(v=>v["id"] as Guid?==plan.PredecessorId);
+        var closed=plan.PredecessorId==null?null:persisted.Single(v=>v["id"] as Guid?==plan.PredecessorId);
+        var inserted=persisted.Single(v=>v["id"] as Guid?==next.Id);
         await Audit(ctx,db,tenant,id,"schedule",new {
-            before=new {version=root["version"],predecessor=predecessor==null?null:new {id=predecessor["id"],valid_to=predecessor["valid_to"]}},
-            after=new {version=after["version"],predecessor=predecessor==null?null:new {id=predecessor["id"],valid_to=(object?)plan.PredecessorValidTo},fiscalVersion=TaxAuditChanges.Fiscal(next)}
+            code=after["code"],
+            before=new {version=root["version"],predecessor=TaxAuditChanges.Period(predecessor),fiscalVersion=(object?)null},
+            after=new {version=after["version"],predecessor=TaxAuditChanges.Period(closed),fiscalVersion=TaxAuditChanges.Fiscal(inserted)}
         });return Results.Ok(after);
     }
     private static async Task<IResult> SetActive(HttpContext ctx,AppDb db,Guid id,JsonElement body,bool active)
@@ -260,7 +269,7 @@ public static class TaxEndpoints
         if(active) TaxRules.Require((string)before["tax_type_code"]! == "VAT" && (bool)before["tax_type_active"]!,"tax_type_not_supported",409);
         if((bool)before["is_active"]! == active) return Results.Ok(await Detail(db,tenant,id));
         await db.Execute("UPDATE taxmanagement.tax_codes SET is_active=@active,version=version+1,updated_at=clock_timestamp() WHERE tenant_id=@t AND id=@id",("active",active),("t",tenant),("id",id));
-        var after=await Detail(db,tenant,id);await Audit(ctx,db,tenant,id,active?"reactivate":"deactivate",new {before=new {is_active=before["is_active"],version=before["version"]},after=new {is_active=after["is_active"],version=after["version"]}});return Results.Ok(after);
+        var after=await Detail(db,tenant,id);await Audit(ctx,db,tenant,id,active?"reactivate":"deactivate",new {code=after["code"],before=new {is_active=before["is_active"],version=before["version"]},after=new {is_active=after["is_active"],version=after["version"]}});return Results.Ok(after);
     }
     private static async Task<IResult> Install(HttpContext ctx,AppDb db,JsonElement body)
     {

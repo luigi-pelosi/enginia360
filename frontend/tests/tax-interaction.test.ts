@@ -33,6 +33,7 @@ export function harness(saved:Partial<tax.TaxState>={},handler:(path:string,meth
   if(name==='@/components/tax-regimes')return {TaxRegimes:()=>null};
   if(name==='@/components/tax-rules')return {TaxRules:function TaxRules(){return null;}};
   if(name==='@/components/tax-simulator')return {TaxSimulator:function TaxSimulator(){return null;}};
+  if(name==='@/components/audit-change-details')return {AuditChangeDetails:function AuditChangeDetails(){return null;}};
   if(name==='@/lib/tax-rules')return {resetTaxRuleRecovery:()=>{},resetTaxSimulatorRecovery:()=>{}};
   if(name==='@/lib/company-tax')return companyTax;
   if(name.startsWith('@/components/ui/'))return ui;
@@ -56,6 +57,20 @@ export function harness(saved:Partial<tax.TaxState>={},handler:(path:string,meth
  async function settle(){for(let i=0;i<40;i++){if(dirty)render();while(effects.length)effects.shift()();await new Promise(resolve=>setImmediate(resolve));if(!dirty&&!effects.length)break;}return tree;}
  return {settle,calls,storage,key,byId:(id:string)=>find(tree,n=>n.props?.id===id),byTest:(id:string)=>find(tree,n=>n.props?.['data-testid']===id),find:(p:any)=>find(tree,p),get state(){return slots[0] as tax.TaxState;},get tree(){return tree;},unmount(){for(const effect of effectSlots)effect?.cleanup?.();}};
 }
+test('tax codes and types default to all statuses and preserve the filter through refresh',async()=>{
+ for(const [section,endpoint] of [['tax-codes','codes'],['tax-types','types']] as const){
+  const identity={...session,permissions:[section+'.read']};
+  const h=harness({},()=>undefined,identity);await h.settle();
+  const query=(run:ReturnType<typeof harness>)=>new URLSearchParams(run.calls.filter(c=>c.path.startsWith(`/tax/${endpoint}?`)).at(-1)?.path.split('?')[1]);
+  assert.equal(query(h).has('is_active'),false);
+  const select=()=>h.find((n:any)=>n.type?.name==='Select'&&find(n,c=>c.props?.id==='tax-status-filter'));
+  select().props.onValueChange('false');await h.settle();assert.equal(query(h).get('is_active'),'false');assert.equal(query(h).get('page'),'1');
+  select().props.onValueChange('__none__');await h.settle();assert.equal(query(h).has('is_active'),false);h.unmount();
+  const restored=harness({},()=>undefined,identity,h.storage);await restored.settle();assert.equal(query(restored).has('is_active'),false);restored.unmount();
+  tax.resetTaxState({getItem:k=>h.storage.get(k)??null,removeItem:k=>{h.storage.delete(k);}},h.key);
+  const reset=harness({},()=>undefined,identity,h.storage);await reset.settle();assert.equal(query(reset).has('is_active'),false);reset.unmount();
+ }
+});
 test('code-only reader loads contextual options without requesting catalog authority',async()=>{
  const h=harness({},(path)=>{if(/^\/tax\/(types|nature-codes|countries)(?:[?]|$)/.test(path))throw new ErrorResponse('forbidden',403);}, {...session,permissions:['tax-codes.read']});
  await h.settle();assert.equal(h.calls.filter(c=>c.path.startsWith('/tax/lookups')).length,1);
@@ -123,4 +138,27 @@ test('uncertain mutation survives menu reset and refresh and cannot be blindly r
 });
 test('types-only readers do not fetch codes or code-only lookup catalogs',async()=>{
  const h=harness({},()=>undefined,{...session,permissions:['tax-types.read']});await h.settle();assert.equal(h.byTest('tax-tab-types').props['aria-selected'],true);assert.equal(h.byId('tax-new'),undefined);assert.equal(h.calls.some(c=>c.path.startsWith('/tax/lookups')||c.path.startsWith('/tax/countries')||c.path.startsWith('/tax/codes')||c.path.startsWith('/tax/nature-codes')),false);h.unmount();
+});
+test('existing audit tab shows changed persisted values and handles legacy snapshots',async()=>{
+ const draft:tax.TaxEditor={id:'r',expectedVersion:4,original:record,values:{name:record.name,code:record.code,description:'',tax_type_id:'vat',country_id:'it'},versions:[version],readonly:true};
+ const events=[
+  {before:{version:3,name:'IVA storica',description:null},after:{version:4,name:'IVA aggiornata',description:'Verificata'}},
+  {before:{version:1,predecessor:{id:'old',valid_to:null}},after:{version:2,predecessor:{id:'old',valid_to:'2026-12-31'},fiscalVersion:{id:'new',rate:'23.000000',treatment:'TAXABLE',valid_from:'2027-01-01',valid_to:null}}},
+  {before:null,after:{code:'VAT22',name:'IVA storica',country_iso_code:'IT',tax_type_code:'VAT',versions:[{...version,rate:'22.000000'}]}},
+  {before:{version:4,name:'Non modificato'},after:{version:5,name:'Non modificato'}},
+  {note:'unstructured legacy entry'},
+ ];
+ const h=harness({editor:draft},path=>path.startsWith('/tax/codes/r/audit')?{items:events.map((details,i)=>({id:String(i),action:['update','schedule','create','update','update'][i],created_at:'2026-12-01',actor_id:null,details})),total:events.length}:undefined,{...session,permissions:['tax-codes.read']});
+ await h.settle();h.byTest('tax-editor-audit').props.onClick();await h.settle();
+ const diffs:any[]=[];h.find((node:any)=>{if(node.type?.name==='AuditChangeDetails')diffs.push(node.props);return false;});
+ assert.equal(diffs.length,events.length);
+ const properties=(index:number,field:string)=>diffs[index].changes.find((c:any)=>c.field===field);
+ const name=properties(0,'name');assert.equal(name.before,'IVA storica');assert.equal(name.after,'IVA aggiornata');
+ const description=properties(0,'description');assert.equal(description.before,null);assert.equal(description.after,'Verificata');
+ const closure=diffs[1].changes.find((c:any)=>c.before?.valid_to===null&&c.after?.valid_to==='2026-12-31');assert.ok(closure);
+ const next=diffs[1].changes.find((c:any)=>c.after?.rate==='23.000000');assert.equal(next.before,null);
+ assert.equal(properties(2,'country').after,'IT');assert.equal(properties(2,'name').before,null);
+ assert.equal(properties(3,'name'),undefined);assert.equal(diffs[4].changes,null);
+ assert.equal(h.find((node:any)=>node.type==='pre'),undefined);
+ assert.equal(h.calls.filter(c=>c.method!=='GET').length,0);h.unmount();
 });

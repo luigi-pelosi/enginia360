@@ -94,6 +94,7 @@ class TaxDeterminationBrowser(unittest.TestCase):
         self.tab('taxRules','versions')
         with self.page.expect_response(lambda r:r.request.method=='POST' and urlsplit(r.url).path.endswith('/versions')) as saved:
             self.page.locator('#tax-rule-version-save').click()
+            self.page.get_by_role('alertdialog').get_by_role('button', name=re.compile(r'^(Salva come bozza|Save as draft)$')).click()
         self.assertEqual(saved.value.status,201,saved.value.text())
         actual=self.case.req(self.case.rule_route(rule))
         self.assertEqual((actual['name'],len(actual['versions'])),(rule['name'],2))

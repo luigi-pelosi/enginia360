@@ -17,6 +17,7 @@ import {
   Search,
   Plus,
   Pencil,
+  Eye,
   Trash2,
   ChevronLeft,
   ChevronRight,
@@ -51,6 +52,12 @@ import {
 import { ProfileDialog } from "@/components/profile-dialog";
 import { BusinessPartnerWorkspace, clearBusinessPartnerRecoveries, resetBusinessPartnerRecovery } from "@/components/business-partner-workspace";
 import { BusinessPartnerNumbering, resetBusinessPartnerNumberingRecovery } from "@/components/business-partner-numbering";
+import { PricingWorkspace } from "@/components/pricing-workspace";
+import { PricingPolicyWorkspace } from "@/components/pricing-policy-workspace";
+import { PricingAssignmentsWorkspace } from "@/components/pricing-assignments-workspace";
+import { PricingSimulator } from "@/components/pricing-simulator";
+import { pricingKey, pricingPrefix, resetPricing, type PricingSection } from "@/lib/pricing";
+import { resetPricingItems } from "@/lib/pricing-items";
 import { PaymentsWorkspace } from "@/components/payments-workspace";
 import { TaxManagement, resetTaxRecovery } from "@/components/tax-workspace";
 import {clearTaxProfileDrafts} from "@/lib/tax-profiles";
@@ -83,6 +90,9 @@ import {
   catalogResources,
   taxRoutes,
   taxResources,
+  pricingRoutes,
+  pricingResources,
+  pricingAssignmentResources,
   routeParents,
   navigationPath,
   canRelation,
@@ -118,7 +128,13 @@ const icons: Record<string, typeof Building2> = {
   roles: ShieldCheck,
   permissions: KeyRound,
 };
-function canOpenResource(session: Session, key: string) {
+function canOpenResource(session: Session, key: string): boolean {
+  if (key === "pricing-price-list-items" || key === "pricing-price-versions" || key === "pricing-conditions") return false;
+  if (key === "pricing") return pricingResources.some(resource => canOpenResource(session, resource));
+  if (key === "pricing-assignments") return pricingAssignmentResources.some(resource => canOpenResource(session, resource));
+  if (key === "pricing-price-lists") return can(session, key, "read") || can(session, "pricing-price-list-items", "read");
+  if (key === "pricing-policies") return can(session, key, "read") || can(session, "pricing-conditions", "read");
+  if (key === "pricing-simulator") return can(session, key, "simulate");
   // Local containers inherit traversal only, never CRUD authority, from readable descendants.
   // Payments exposes only these three children, not its contextual capabilities.
   if (key === "catalog-items") return can(session, "catalog-items", "read") || can(session, "catalog-item-companies", "read");
@@ -267,6 +283,7 @@ export default function Workspace() {
   const t = useTranslations("app"),
     r = useTranslations("resources"),
     f = useTranslations("fields"),
+    pricingLabels = useTranslations("pricing"),
     err = useTranslations("errors");
   const [session, setSession] = useState<Session | null>(null),
     [initial, setInitial] = useState(true),
@@ -298,6 +315,9 @@ export default function Workspace() {
   const [workspaceVersion, setWorkspaceVersion] = useState(0);
   const [navigationReady, setNavigationReady] = useState(false);
   const active = session && canOpenResource(session, selectedRoute) ? selectedRoute : "";
+  const [listStatus, setListStatus] = useState("ALL");
+  const resource = active && session ? resources.find((x) => x.key === active) : undefined;
+  const statusFilter = resource?.fields.some(field => field.name === "is_enabled" && field.type === "boolean") ? listStatus : "";
   const restoredNavigation = useRef(false);
   useEffect(() => {
     if (initial || !session || session.mustChangePassword || !tenant) { setProfileOpen(false); return; }
@@ -322,11 +342,11 @@ export default function Workspace() {
     [tenant],
   );
   const allRows = useCallback(
-    async (key: string): Promise<Row[]> => {
+    async (key: string, status = ""): Promise<Row[]> => {
       let result: Row[] = [];
       for (let p = 1; p <= 1000; p++) {
         const data = await api<Result>(
-          scope(`/data/${key}?page=${p}&pageSize=100`),
+          scope(`/data/${key}?page=${p}&pageSize=100${status ? `&status=${encodeURIComponent(status)}` : ""}`),
         );
         result = result.concat(data.items);
         if (result.length >= data.total || !data.items.length) return key === "permissions" ? result.filter(isCurrentPermission) : result;
@@ -380,7 +400,7 @@ export default function Workspace() {
     api<Resource[]>("/resources")
       .then((data) => {
         if (!alive) return;
-        data = [...data.filter(item => item.key !== settingsRoute.key && item.key !== "payments" && !catalogRoutes.includes(item.key) && !taxRoutes.includes(item.key)).map(item => item.key === "currencies" ? {...item, fields: item.fields.map(field => field.name === "minor_units" ? {...field, type: "integer" as const} : field)} : item), {key: "payments", fields: []}, ...catalogRoutes.map(key => ({key, fields: []})), ...taxRoutes.map(key => ({key, fields: []}))];
+        data = [...data.filter(item => item.key !== settingsRoute.key && item.key !== "payments" && item.key !== "pricing-item-groups" && !catalogRoutes.includes(item.key) && !taxRoutes.includes(item.key) && !pricingRoutes.includes(item.key)).map(item => item.key === "currencies" ? {...item, fields: item.fields.map(field => field.name === "minor_units" ? {...field, type: "integer" as const} : field)} : item), {key: "payments", fields: []}, ...catalogRoutes.map(key => ({key, fields: []})), ...taxRoutes.map(key => ({key, fields: []})), ...pricingRoutes.map(key => ({key, fields: []}))];
         setResources(data);
         const allowed = [...data.map(item => item.key), settingsRoute.key, ...Object.keys(partnerSettingsParents), "settings-system"].filter(key => canOpenResource(session, key));
         const requested = typeof window === "undefined" ? "" : workspaceRoute(window.location.search, allowed, session, tenant);
@@ -389,6 +409,7 @@ export default function Workspace() {
           const route = requested || fallback;
           try {
             const stored = JSON.parse(sessionStorage.getItem(`workspace:${session.id}:${session.selectedTenantId || session.tenantId || ""}:${route}`) || "null");
+            setListStatus(stored?.status === "ACTIVE" || stored?.status === "INACTIVE" ? stored.status : "ALL");
             if (stored && typeof stored.search === "string" && Number.isSafeInteger(stored.page) && stored.page > 0) {
               setSearch(stored.search); setQuery(stored.search); setPage(stored.page);
             }
@@ -418,7 +439,7 @@ export default function Workspace() {
   useEffect(() => {
     if (!session || session.mustChangePassword || !active) return;
     if (!canOpenResource(session, active)) {setRows([]); setTotal(0); setLoading(false); return;}
-    if (["settings", "business-partners", "payments", ...catalogRoutes, ...taxRoutes].includes(active) || (active in partnerSettingsParents || active === "settings-system")) {setRows([]); setTotal(0); setLoading(false); return;}
+    if (["settings", "business-partners", "payments", ...catalogRoutes, ...taxRoutes, ...pricingRoutes].includes(active) || (active in partnerSettingsParents || active === "settings-system")) {setRows([]); setTotal(0); setLoading(false); return;}
     if (session.isSuperAdmin && !["tenants", "countries", "cities", "currencies"].includes(active) && !tenant) {
       setRows([]);
       setTotal(0);
@@ -428,13 +449,13 @@ export default function Workspace() {
     setLoading(true);
     setError("");
     (active === "permissions"
-      ? allRows(active).then((catalog) => {
+      ? allRows(active, statusFilter).then((catalog) => {
           const matches = catalog.filter((row) => permissionMatches(row, query, permissionMessages));
           return {items: matches, total: matches.length, page: 1, pageSize: matches.length};
         })
       : api<Result>(
       scope(
-        `/data/${active}?page=${page}&pageSize=25&search=${encodeURIComponent(query)}`,
+        `/data/${active}?page=${page}&pageSize=25&search=${encodeURIComponent(query)}${statusFilter ? `&status=${encodeURIComponent(statusFilter)}` : ""}`,
       ),
     ))
       .then((data) => {
@@ -457,15 +478,15 @@ export default function Workspace() {
     return () => {
       alive = false;
     };
-  }, [session, active, tenant, page, query, version, scope, allRows, translateError]);
+  }, [session, active, tenant, page, query, statusFilter, version, scope, allRows, translateError]);
   useEffect(() => {
     if (!navigationReady || !session) return;
     try {
-      if (active) sessionStorage.setItem(`workspace:${session.id}:${tenant}:${active}`, JSON.stringify({search, page}));
+      if (active) sessionStorage.setItem(`workspace:${session.id}:${tenant}:${active}`, JSON.stringify({search, page, ...(statusFilter ? {status: statusFilter} : {})}));
       const url = active ? `${window.location.pathname}?view=${encodeURIComponent(active)}` : window.location.pathname;
       if (window.location.pathname + window.location.search !== url) window.history.replaceState(null, "", url);
     } catch { /* Navigation remains usable when storage or history is blocked. */ }
-  }, [navigationReady, session, tenant, active, search, page]);
+  }, [navigationReady, session, tenant, active, search, page, statusFilter]);
   useEffect(() => {
     if (!navigationReady || !session) return;
     const onPopState = () => {
@@ -474,8 +495,10 @@ export default function Workspace() {
       const route = workspaceRoute(window.location.search, allowed, session, tenant) || firstAuthorizedRoute(session, resources);
       setWorkspaceVersion(current => current + 1);
       setActive(route); setSearch(""); setQuery(""); setPage(1); setNotice(""); setEditor(null); setDeleting(null);
+      setListStatus("ALL");
       try {
         const stored = JSON.parse(sessionStorage.getItem(`workspace:${session.id}:${tenant}:${route}`) || "null");
+        if (stored?.status === "ACTIVE" || stored?.status === "INACTIVE") setListStatus(stored.status);
         if (stored && typeof stored.search === "string" && Number.isSafeInteger(stored.page) && stored.page > 0) {
           setSearch(stored.search); setQuery(stored.search); setPage(stored.page);
         }
@@ -484,7 +507,7 @@ export default function Workspace() {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, [navigationReady, session, resources, tenant, editor]);
-  const resource = active !== settingsRoute.key && session && canOpenResource(session, active) ? resources.find((x) => x.key === active) : undefined;
+
   const recoveryOpened = useRef("");
   useEffect(() => {
     if (!navigationReady || !session || !resource || !active) return;
@@ -516,6 +539,7 @@ export default function Workspace() {
         setTotal(0);
         setActive(firstAuthorizedRoute(fresh, resources));
         setPage(1);
+        setListStatus("ALL");
       }
       setEditor((current) => current && can(fresh, current.resource.key, current.row ? "read" : "create", current.row) ? current : null);
       setDeleting(null);
@@ -563,6 +587,13 @@ export default function Workspace() {
       if (session) clearBusinessPartnerRecoveries(session);
       if (session) clearUserProfileRecoveries(session);
       if (session) clearUserPaymentRecoveries(session);
+      if (session) try {
+        const prefix = pricingPrefix(session.id);
+        for (let i = sessionStorage.length - 1; i >= 0; i--) {
+          const key = sessionStorage.key(i);
+          if (key?.startsWith(prefix) && !key.endsWith(":pending")) resetPricing(key);
+        }
+      } catch { /* Conserva i marcatori di esito incerto. */ }
       if (session) {
         const prefix = `company-tax:v1:${encodeURIComponent(session.id)}:`;
         const tenants = new Set<string>();
@@ -585,6 +616,7 @@ export default function Workspace() {
       restoredNavigation.current = false;
       setNavigationReady(false);
       setSearch(""); setQuery(""); setPage(1);
+      setListStatus("ALL");
       setSession(null);
       setRows([]);
       setResources([]);
@@ -619,6 +651,13 @@ export default function Workspace() {
     }
     if (key === "business-partner-numbering" && session) resetBusinessPartnerNumberingRecovery(session, tenant);
     if (key === "payments" && session) clearPaymentRecovery(session, tenant);
+    if (session && pricingRoutes.includes(key)) {
+      const effectiveTenant = session.isSuperAdmin ? tenant : session.tenantId || "";
+      for (const section of pricingResources.filter(section => navigationPath(section).includes(key))) {
+        const storageKey = pricingKey(session.id, effectiveTenant, section);
+        if (!resetPricingItems(storageKey)) resetPricing(storageKey);
+      }
+    }
     if (session && (taxRoutes.includes(key) || key === "settings-master-data" || key === "settings")) resetTaxRecovery(session, tenant);
     if (session) for (const catalogResource of catalogResources.filter(resource => navigationPath(resource).includes(key))) resetCatalogRecovery(session, tenant, catalogResource);
     if (key === "catalog-items" || key === "catalog") {
@@ -636,6 +675,7 @@ export default function Workspace() {
     setSearch("");
     setQuery("");
     setPage(1);
+    setListStatus("ALL");
     setNotice("");
     setError("");
   }
@@ -817,6 +857,7 @@ export default function Workspace() {
               setEditor(null);
               setTenant(value === "__none__" ? "" : value);
               setPage(1); setSearch(""); setQuery(""); setNotice("");
+              setListStatus("ALL");
             }}>
               <SelectTrigger id="tenant-select" className="w-full sm:w-72"><SelectValue placeholder={t("selectTenant")} /></SelectTrigger>
               <SelectContent><SelectItem value="__none__">{t("selectTenant")}</SelectItem>
@@ -838,15 +879,16 @@ export default function Workspace() {
           </div>
         )}
         <section id="main" className="workspace" tabIndex={-1}>
+          {((needTenant && pricingResources.includes(active)) || active === "pricing-assignments") && <Button variant="outline" className="mb-4" onClick={() => navigate(routeParents[active])}><ChevronLeft size={16}/>{r(routeParents[active])}</Button>}
           {taxRoutes.includes(active) && <Button variant="outline" className="mb-4" onClick={()=>navigate(active === "tax-management" ? "settings-master-data" : "tax-management")}><ChevronLeft size={16}/>{pageTitle(active === "tax-management" ? "settings-master-data" : "tax-management")}</Button>}
           {catalogRoutes.includes(active) && routeParents[active] && <Button variant="outline" className="mb-4" onClick={() => navigate(routeParents[active])}><ChevronLeft size={16}/>{pageTitle(routeParents[active])}</Button>}
           {active === "currencies" && <Button variant="outline" className="mb-4" onClick={() => navigate("settings-system")}>{t("backToSystem")}</Button>}
           {active === "settings-system" && <Button variant="outline" className="mb-4" onClick={() => navigate("settings")}>{t("backToSettings")}</Button>}
           {settingsCatalogs.includes(active) && <Button variant="outline" className="mb-4" onClick={() => navigate("settings-system")}>{t("backToSystem")}</Button>}
           {active in partnerSettingsParents && <Button variant="outline" className="mb-4" onClick={() => navigate(partnerSettingsParents[active])}>{t(active === "business-partner-numbering" ? "backToBusinessPartners" : active === "settings-business-partners" ? "backToMasterData" : "backToSettings")}</Button>}
-          {!showPartnerWorkspace && !(taxRoutes.includes(active) && !needTenant && canOpenResource(session,active)) && !(catalogResources.includes(active) && !needTenant && canOpenResource(session,active)) && !(active === "payments" && !needTenant && canOpenResource(session, active)) && <div className="page-heading">
+          {!showPartnerWorkspace && !(pricingResources.includes(active) && !needTenant && canOpenResource(session, active)) && !(taxRoutes.includes(active) && !needTenant && canOpenResource(session,active)) && !(catalogResources.includes(active) && !needTenant && canOpenResource(session,active)) && !(active === "payments" && !needTenant && canOpenResource(session, active)) && <div className="page-heading">
             {heading}
-            {resource && !["settings", "business-partners", "business-partner-numbering", "payments", ...catalogRoutes, ...taxRoutes].includes(active) && !resource.readOnly && !needTenant && can(session, active, "create") && (
+            {resource && !["settings", "business-partners", "business-partner-numbering", "payments", ...catalogRoutes, ...taxRoutes, ...pricingRoutes].includes(active) && !resource.readOnly && !needTenant && can(session, active, "create") && (
               <Button onClick={() => setEditor({ resource, row: null })}>
                 <Plus size={17} />
                 {t("new")}
@@ -882,6 +924,16 @@ export default function Workspace() {
                 </Button>
               )}
             </Card>
+          ) : (active === "pricing" || active === "pricing-assignments") && canOpenResource(session, active) ? (
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{pricingRoutes.filter(key => routeParents[key] === active && canOpenResource(session, key)).map(key => <button key={key} type="button" className="rounded-xl border bg-card p-6 text-left hover:bg-accent/50" onClick={() => navigate(key)}>{key === "pricing-settings" ? <Settings className="mb-4 size-8 text-primary"/> : <Boxes className="mb-4 size-8 text-primary"/>}<h2 className="text-lg font-semibold">{r(key)}</h2></button>)}</div>
+          ) : (active === "pricing-price-list-assignments" || active === "pricing-policy-assignments") && canOpenResource(session, active) ? (
+            <PricingAssignmentsWorkspace key={`${session.id}:${tenant}:${active}:${workspaceVersion}`} resource={active} session={session} tenant={session.isSuperAdmin ? tenant : session.tenantId || ""} scope={scope} onError={translateError} heading={heading} parentBack={<Button type="button" variant="outline" onClick={() => navigate("pricing-assignments")}><ChevronLeft size={16}/>{r("pricing-assignments")}</Button>}/>
+          ) : active === "pricing-simulator" && canOpenResource(session, active) ? (
+            <PricingSimulator key={`${session.id}:${tenant}:${active}:${workspaceVersion}`} session={session} tenant={session.isSuperAdmin ? tenant : session.tenantId || ""} scope={scope} onError={translateError} heading={heading} parentBack={<Button type="button" variant="outline" onClick={() => navigate("pricing")}><ChevronLeft size={16}/>{r("pricing")}</Button>}/>
+          ) : active === "pricing-policies" && canOpenResource(session, active) ? (
+            <PricingPolicyWorkspace key={`${session.id}:${tenant}:${active}:${workspaceVersion}`} session={session} tenant={session.isSuperAdmin ? tenant : session.tenantId || ""} scope={scope} onError={translateError} heading={heading} parentBack={<Button type="button" variant="outline" onClick={() => navigate("pricing")}><ChevronLeft size={16}/>{r("pricing")}</Button>}/>
+          ) : pricingResources.includes(active) && canOpenResource(session, active) ? (
+            <PricingWorkspace key={`${session.id}:${tenant}:${active}:${workspaceVersion}`} session={session} tenant={session.isSuperAdmin ? tenant : session.tenantId || ""} section={active as PricingSection} scope={scope} onError={translateError} heading={heading} parentBack={<Button type="button" variant="outline" onClick={() => navigate("pricing")}><ChevronLeft size={16}/>{r("pricing")}</Button>}/>
           ) : taxRoutes.includes(active) && canOpenResource(session,active) ? (
             <TaxManagement key={`${session.id}:${tenant}:${active}:${workspaceVersion}`} session={session} tenantId={tenant} initialSection={taxResources.includes(active) ? active : undefined} scope={scope} onError={translateError} heading={heading}/>
           ) : active === "catalog-items" && canOpenResource(session, active) ? (
@@ -896,7 +948,7 @@ export default function Workspace() {
             <PaymentsWorkspace key={`${tenant}:${workspaceVersion}`} session={session} effectiveTenant={tenant} scope={scope} onError={translateError} heading={heading} />
           ) : resource ? (
             <Card className="gap-0 overflow-hidden py-0" aria-label={r(active)}>
-              <div className="table-toolbar">
+              <div className="table-toolbar flex-wrap">
                 <div className="search-box">
                   <Search size={17} />
                   <Input
@@ -906,6 +958,14 @@ export default function Workspace() {
                     onChange={(e) => {setSearch(e.target.value); setPage(1);}}
                   />
                 </div>
+                {statusFilter && <Select value={statusFilter} onValueChange={(value) => {setListStatus(value); setPage(1);}}>
+                  <SelectTrigger aria-label={pricingLabels("status")} className="w-40"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ACTIVE">{t("enabled")}</SelectItem>
+                    <SelectItem value="INACTIVE">{t("disabled")}</SelectItem>
+                    <SelectItem value="ALL">{pricingLabels("allStatuses")}</SelectItem>
+                  </SelectContent>
+                </Select>}
                 <div className="table-count">
                   {total} {t("records", { count: total })}
                 </div>
@@ -933,8 +993,8 @@ export default function Workspace() {
                       <code className="block break-all text-xs text-muted-foreground">{String(row.code ?? "")}</code>
                     </div>
                     {row.is_enabled === false && <Badge variant="secondary">{t("disabled")}</Badge>}
-                    <Button type="button" variant="ghost" size="sm" aria-label={`${t("details")} ${localizedRowLabel(active, row, locale)}`} onClick={() => setEditor({resource, row})}>
-                      {t("details")}
+                    <Button type="button" variant="ghost" size="icon" aria-label={`${t("details")} ${localizedRowLabel(active, row, locale)}`} title={`${t("details")} ${localizedRowLabel(active, row, locale)}`} onClick={() => setEditor({resource, row})}>
+                      <Eye size={16} aria-hidden />
                     </Button>
                   </div>} />}
               </div> : <>

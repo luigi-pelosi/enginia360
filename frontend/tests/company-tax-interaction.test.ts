@@ -35,6 +35,17 @@ export function harness(options:any={}){
  async function settle(){for(let i=0;i<40;i++){if(dirty)render();while(effects.length)effects.shift()();await new Promise(r=>setImmediate(r));if(!dirty&&!effects.length)break;}return tree;}
  return {settle,calls,storage,key,byId:(id:string)=>find(tree,n=>n.props?.id===id),get staged(){return staged;},get recovery(){return JSON.parse(storage.get(key)??'null');},unmount(){for(const e of effectSlots)e?.cleanup?.();}};
 }
+test('regime list initially requests all statuses',async()=>{
+ const h=harness({regimes:true,session:{...session,permissions:['tax-regimes.read']},handler:(p:string)=>p.startsWith('/tax/regimes?')?{items:[],total:0}:undefined});await h.settle();
+ const list=h.calls.find(c=>c.path.startsWith('/tax/regimes?'));
+ assert.equal(new URLSearchParams(list?.path.split('?')[1]).has('is_active'),false);h.unmount();
+});
+test('saved company configurations default to all statuses without offering an existing type',async()=>{
+ const h=harness({freshStatus:true,handler:(p:string)=>p.endsWith('/configurations')?{items:[],configuredTaxTypeIds:['vat']}:undefined});await h.settle();
+ assert.ok(h.calls.some(c=>c.path.endsWith('/configurations')));
+ assert.ok(h.byId('company-tax-status-filter'));
+ assert.equal(h.byId('company-tax-create'),undefined);h.unmount();
+});
 const complete=(h:any)=>h.byId('company-tax-tax_identifier').props.onChange({target:{value:'IT12345678901'}});
 const submit=(h:any)=>h.byId('company-tax-form').props.onSubmit({preventDefault(){},stopPropagation(){}});
 for(const [action,id,suffix] of [['register','company-tax-register-r','/registrations'],['close','company-tax-close-reg','/registrations/reg/close'],['assign_regime','company-tax-assign-reg','/registrations/reg/regimes'],['schedule_regime','company-tax-schedule-reg','/registrations/reg/regimes/schedule']] as const)test(`existing ${action} is a root-versioned independent command`,async()=>{const current={...root,registrations:[{id:'reg',country_id:'it',tax_identifier:'IT12345678901',registration_type:'DOMESTIC',valid_from:'2026-11-26',valid_to:null,notes:null,profiles:[]}]};let posted=false;const saved={...current,version:5};const h=harness({handler:(p:string,m:string,b:any)=>{if(m==='POST'){assert.equal(p,'/tax/company-configurations/r'+suffix);assert.equal(b.expectedVersion,4);posted=true;return saved;}if(p.includes('/companies/c/configurations'))return {items:[current]};if(p==='/tax/company-configurations/r'&&posted)return saved;}});await h.settle();if(action!=='register'){h.byId('company-tax-details-r').props.onClick();await h.settle();}h.byId(id).props.onClick();await h.settle();if(action==='register'){h.byId('company-tax-tax_identifier').props.onChange({target:{value:'IT12345678902'}});await h.settle();}if(action==='close'){h.byId('company-tax-close-date').props.onChange({target:{value:'2026-12-31'}});await h.settle();}await submit(h);await h.settle();assert.equal(posted,true);assert.equal(h.recovery.pending,null);assert.deepEqual(h.recovery.expanded,['r']);assert.equal(h.calls.some((c:any)=>c.path.includes('/data/')),false);h.unmount();});

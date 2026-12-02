@@ -14,15 +14,18 @@ from database.sql_source import load_foundation_sql
 class PortableBaselineTests(unittest.TestCase):
     def test_inventory_matches_sql_including_business_partner_tables(self):
         source = load_foundation_sql()
-        tables = re.findall(r'^CREATE TABLE (foundation|masterdata|taxmanagement)\.([^\s(]+)', source, re.MULTILINE)
+        tables = re.findall(r'^CREATE TABLE (foundation|masterdata|taxmanagement|pricing)\.([^\s(]+)', source, re.MULTILINE)
+        self.assertNotRegex(source, r'(?m)^DROP TABLE pricing\.')
+        self.assertEqual(sum(schema == 'pricing' for schema, _ in tables), 15)
         from test_foundation import table_schema
         self.assertEqual({(table_schema(name), name) for name in TABLES}, {(schema, name.strip('"')) for schema, name in tables})
-        self.assertEqual(len(TABLES), 65)
-        self.assertEqual(len(tables), 65)
+        self.assertEqual(len(TABLES), 80)
+        self.assertEqual(len(tables), 80)
         self.assertEqual(sum(schema == 'taxmanagement' for schema, _ in tables), 16)
         directives = [line for line in (ROOT/'database/foundation.sql').read_text().splitlines() if line.startswith('\\ir ')]
-        self.assertEqual(len(directives), 5)
-        self.assertEqual(directives[-2:], [r'\ir seeds/countries.sql', r'\ir taxmanagement.sql'])
+        self.assertEqual(directives, [r'\ir masterdata_business_partner.sql', r'\ir masterdata_payments.sql',
+                                      r'\ir masterdata_catalog.sql', r'\ir seeds/countries.sql',
+                                      r'\ir taxmanagement.sql', r'\ir pricing.sql'])
 
     def test_masterdata_owns_current_domain_tables(self):
         source = load_foundation_sql()
