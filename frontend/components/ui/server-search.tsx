@@ -25,6 +25,7 @@ type Props<T> = {
   required?: boolean;
   lookupEnabled?: boolean;
   maxLength?: number;
+  minSearchLength?: number;
   /** Keep stable until the server scope or source changes. */
   load: Loader<T>;
   getId: (item: T) => string;
@@ -37,7 +38,7 @@ type Props<T> = {
 
 const pageSize = 25;
 
-export function ServerSearch<T>({id, label, labels, search, page, value, selectedLabel, clearLabel, onClear, disabled, required, lookupEnabled = true, maxLength = 150, load, getId, getLabel, isDisabled, onSearchChange, onPageChange, onSelect}: Props<T>) {
+export function ServerSearch<T>({id, label, labels, search, page, value, selectedLabel, clearLabel, onClear, disabled, required, lookupEnabled = true, maxLength = 150, minSearchLength = 2, load, getId, getLabel, isDisabled, onSearchChange, onPageChange, onSelect}: Props<T>) {
   const [result, setResult] = useState<Result<T>>();
   const [attempt, setAttempt] = useState(0);
   const [inputId, setInputId] = useState<string>();
@@ -50,7 +51,7 @@ export function ServerSearch<T>({id, label, labels, search, page, value, selecte
     if (input) setInputId(input.id);
   }, []);
   const term = search.trim();
-  const active = editing && lookupEnabled && !disabled && term.length >= 2;
+  const active = editing && lookupEnabled && !disabled && term.length >= minSearchLength;
   const current = active && result?.load === load && result.search === term && result.page === page && result.attempt === attempt ? result : undefined;
   const loading = active && !current;
   const data = current?.data;

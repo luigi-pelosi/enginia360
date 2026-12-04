@@ -71,6 +71,31 @@ export const taxRouteParents: Record<string, string> = {
   "tax-determination": "tax-management",
 };
 export const taxRoutes = Object.keys(taxRouteParents);
+export const documentPermissions = {
+  "document-types": ["read"],
+  "document-company-settings": ["read", "create", "update"],
+  "document-sales-settings": ["read", "create", "update", "delete"],
+  "document-purchasing-settings": ["read", "create", "update", "delete"],
+  "document-series": ["read", "create", "update", "delete"],
+  "document-sequences": ["read"],
+  "document-allocations": ["read"],
+  "document-simulation": ["simulate"],
+} as const satisfies Record<string, readonly string[]>;
+export type DocumentSection = keyof typeof documentPermissions;
+export const documentSections = Object.keys(documentPermissions) as DocumentSection[];
+export const documentRouteParents: Record<string, string> = {
+  "documents": "settings",
+  "document-types": "documents",
+  "document-company-settings": "documents",
+  "document-commercial-settings": "documents",
+  "document-sales-settings": "document-commercial-settings",
+  "document-purchasing-settings": "document-commercial-settings",
+  "document-series": "documents",
+  "document-sequences": "documents",
+  "document-allocations": "documents",
+  "document-simulation": "documents",
+};
+export const documentRoutes = Object.keys(documentRouteParents);
 export const pricingAssignmentResources = ["pricing-price-list-assignments", "pricing-policy-assignments"] as const;
 export const pricingResources = ["pricing-price-lists", "pricing-policies", ...pricingAssignmentResources, "pricing-settings", "pricing-simulator"];
 export const pricingRoutes = ["pricing", "pricing-assignments", ...pricingResources];
@@ -99,6 +124,7 @@ export function pricingPermission(resource: string, action: string) {
 export const routeParents: Record<string, string> = {
   ...taxRouteParents,
   ...catalogRouteParents,
+  ...documentRouteParents,
   "pricing-price-lists": "pricing",
   "pricing-settings": "pricing",
   "pricing-simulator": "pricing",
@@ -180,7 +206,7 @@ export function permissionLabel(row: Row, messages: PermissionMessages): string 
       !can({isSuperAdmin: true, tenantId: null, permissions: []}, resource, action)) return code;
   const label = resource === "pricing-calculation" ? `${action.replaceAll('.', '_')}_pricing_calculation` : resource === "pricing-simulator" ? `${action}_pricing` : resource === "pricing-price-versions" ? `${action}_price_version` : resource === "pricing-conditions" && ["publish", "close", "cancel"].includes(action) ? `${action}_condition` : resource.endsWith("-profiles") && resource.startsWith("tax-") && ["assign", "schedule"].includes(action)
     ? `${action}_profile` : resource.endsWith("-classifications") && action === "install_templates" ? "install_classification_templates" :
-      pricingAssignmentResources.some(key => key === resource) && ["publish", "close", "cancel"].includes(action) ? `${action}_assignment` : action;
+      pricingAssignmentResources.some(key => key === resource) && ["publish", "close", "cancel"].includes(action) ? `${action}_assignment` : resource === "document-simulation" ? "simulate_document" : action;
   return `${messages.resources[resource]} · ${messages.permissionActions[label]}`;
 }
 export function permissionMatches(row: Row, query: string, messages: PermissionMessages[]): boolean {
@@ -222,6 +248,7 @@ export function formatFieldValue(
 export const resourceKeys = [
   ...Object.keys(pricingPermissions),
   ...taxResources,
+  ...documentSections,
   "tax-calculation",
   "tax-item-profiles",
   "tax-partner-profiles",
@@ -260,6 +287,10 @@ export function can(
   row?: Row | null,
 ) {
   if (!resourceKeys.includes(resource)) return false;
+  if (Object.hasOwn(documentPermissions, resource)) {
+    const actions: readonly string[] = documentPermissions[resource as DocumentSection];
+    return actions.includes(action) && (session.isSuperAdmin && session.tenantId === null || session.permissions.includes(`${resource}.${action}`));
+  }
   if (Object.hasOwn(pricingPermissions, resource)) {
     const permission = pricingPermission(resource, action);
     return permission !== null && (session.isSuperAdmin && session.tenantId === null || session.permissions.includes(permission));

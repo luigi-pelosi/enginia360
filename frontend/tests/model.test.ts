@@ -34,7 +34,7 @@ test("table dates and language values are localized without timezone day shift",
   assert.equal(model.formatFieldValue(language, "it", "en", code => ({it: "Italian", en: "English"})[code]), "Italian");
 });
 test("all resources including BP, Catalog, Tax and their virtual numbering settings are supported", () => {
-  assert.equal(resourceKeys.length, 54);
+  assert.equal(resourceKeys.length, 62);
   assert.ok(resourceKeys.includes("pricing-simulator"));
   for (const key of ["tax-codes", "tax-types", "tax-nature-codes", "tax-rules", "tax-determination"]) assert.ok(resourceKeys.includes(key), key);
   assert.equal(new Set(resourceKeys).size, resourceKeys.length);

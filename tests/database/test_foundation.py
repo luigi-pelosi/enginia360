@@ -7,6 +7,12 @@ from pathlib import Path
 
 from dbbaseline import CONTAINER, sql as baseline_sql
 ROOT = Path(__file__).resolve().parents[2]
+DOCUMENT_TABLES = (
+    "document_types", "company_document_settings", "sales_organization_document_settings",
+    "purchasing_organization_document_settings", "document_series", "document_series_sales_organizations",
+    "document_series_purchasing_organizations", "document_number_sequences", "document_number_allocations",
+)
+
 TABLES = (
     "tenant", "company", "site", "warehouse_type", "warehouse",
     "warehouse_location", "user", "user_group", "role",
@@ -33,9 +39,12 @@ TABLES = (
     "pricing_policies", "pricing_condition_groups", "pricing_conditions", "pricing_condition_versions",
     "pricing_condition_criteria", "pricing_policy_audit_events",
     "price_list_assignments", "pricing_policy_assignments", "pricing_assignment_audit_events",
+    *DOCUMENT_TABLES,
 )
 
 def table_schema(name):
+    if name in DOCUMENT_TABLES:
+        return 'document'
     if name in ('price_lists', 'company_pricing_settings', 'price_list_items', 'price_list_assignments') or name.startswith(('price_list_item_', 'pricing_')):
         return 'pricing'
     if name.startswith(('tax_', 'company_tax_')) or name in ('item_tax_classifications', 'partner_tax_classifications', 'item_tax_profiles', 'partner_tax_profiles'):

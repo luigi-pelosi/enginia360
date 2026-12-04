@@ -1,9 +1,11 @@
 using Enginia360.Api.Resources;
 using Enginia360.Infrastructure.Persistence;
 using Enginia360.Modules.AccessControl;
+using Enginia360.Modules.DocumentManagement.Presentation;
 using Enginia360.Modules.Geography;
 using Enginia360.Modules.Identity;
 using Enginia360.Shared.Validation;
+using Enginia360.Verification.DocumentManagement;
 using Enginia360.Verification.Geography;
 using Enginia360.Verification.Organizations;
 using Enginia360.Verification.Shared;
@@ -17,7 +19,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
-var builder = WebApplication.CreateBuilder(args.Length > 0 && args[0] is "bootstrap" or "self-test" or "self-test-pricing" or "self-test-tax" or "self-test-tax-classification" or "self-test-company-tax" or "self-test-tax-determination" or "self-test-tax-calculation" or "self-test-site-addresses" or "import-geography" or "self-test-geography" ? [] : args);
+var builder = WebApplication.CreateBuilder(args.Length > 0 && args[0] is "bootstrap" or "self-test" or "self-test-documents" or "self-test-documents-db" or "self-test-pricing" or "self-test-tax" or "self-test-tax-classification" or "self-test-company-tax" or "self-test-tax-determination" or "self-test-tax-calculation" or "self-test-site-addresses" or "import-geography" or "self-test-geography" ? [] : args);
 builder.WebHost.ConfigureKestrel(k => { k.Limits.MaxRequestBodySize=65536; k.Limits.RequestHeadersTimeout=TimeSpan.FromSeconds(15); });
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
@@ -52,6 +54,8 @@ if (args.Length > 0 && args[0] == "import-geography")
 if (args.Length > 0 && args[0] == "self-test-geography") { GeographySelfTests.Run(app.Services); return; }
 if (args.Length > 0 && args[0] == "self-test-bp-phase2") { await BusinessPartnerPhase2Tests.Run(builder.Configuration.GetConnectionString("Database")!); return; }
 if (args.Length > 0 && args[0] == "self-test") { SelfTests.Run(app.Services); return; }
+if (args.Length > 0 && args[0] == "self-test-documents") { DocumentFoundationSelfTests.Run(); return; }
+if (args.Length > 0 && args[0] == "self-test-documents-db") { await DocumentFoundationSelfTests.RunDatabase(app.Services); return; }
 if (args.Length > 0 && args[0] == "self-test-pricing") { await Enginia360.Verification.PricingManagement.PricingSelfTests.Run(app.Services); return; }
 if (args.Length > 0 && args[0] == "self-test-tax") { Enginia360.Verification.TaxManagement.TaxSelfTests.Run(); return; }
 if (args.Length > 0 && args[0] == "self-test-tax-classification") { Enginia360.Verification.TaxManagement.ClassificationSelfTests.Run(); return; }
@@ -156,5 +160,6 @@ Enginia360.Modules.TaxManagement.TaxRuleEndpoints.Map(app);
 Enginia360.Modules.TaxManagement.TaxDeterminationEndpoints.Map(app);
 Enginia360.Modules.TaxManagement.TaxCalculationEndpoints.Map(app);
 Enginia360.Modules.PricingManagement.PricingEndpoints.Map(app);
+DocumentEndpoints.Map(app);
 app.MapFallback("/api/{**path}",() => Results.Json(new {code="not_found"},statusCode:404));
 await app.RunAsync();

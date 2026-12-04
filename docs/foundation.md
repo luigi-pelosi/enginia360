@@ -215,7 +215,7 @@ Policy e handler ASP.NET Core applicano default deny. Identità, stamp, stato te
 
 ## 4. Database e installazione
 
-Unico ingresso di installazione: [`database/foundation.sql`](../database/foundation.sql). Include nell'ordine Business Partner, Pagamenti, Catalogo, seed Nazioni, TaxManagement e la definizione finale [`database/pricing.sql`](../database/pricing.sql). Il loader SQL accetta solo questa sequenza. Numbering condiviso appartiene a `foundation`; la tabella unità resta `masterdata.catalog_unit_of_measure` anche quando definita fra i prerequisiti. Non applicare la baseline a dati esistenti: consultare le [indicazioni di aggiornamento Pricing](pricing.md#installazione-e-verifiche).
+Unico ingresso di installazione: [`database/foundation.sql`](../database/foundation.sql). Include nell'ordine Business Partner, Pagamenti, Catalogo, seed Nazioni, TaxManagement, PricingManagement e [DocumentManagement](../database/document_foundation.sql). Il loader SQL accetta solo questa sequenza. Numbering condiviso appartiene a `foundation`; la tabella unità resta `masterdata.catalog_unit_of_measure` anche quando definita fra i prerequisiti. Non applicare la baseline a dati esistenti.
 
 | Area | Tabelle |
 |---|---|
@@ -244,8 +244,9 @@ Unico ingresso di installazione: [`database/foundation.sql`](../database/foundat
 | Politiche e condizioni (`pricing`) | `pricing_policies`, `pricing_condition_groups`, `pricing_conditions`, `pricing_condition_versions`, `pricing_condition_criteria`, `pricing_policy_audit_events` |
 | Assegnazioni (`pricing`) | `price_list_assignments`, `pricing_policy_assignments`, `pricing_assignment_audit_events` |
 | Classificazioni commerciali | Codici testuali in `masterdata.catalog_item`, `pricing.pricing_condition_criteria` e `pricing.price_list_item_versions` |
+| Document Foundation (`document`) | `document_types`, `company_document_settings`, `sales_organization_document_settings`, `purchasing_organization_document_settings`, `document_series`, `document_series_sales_organizations`, `document_series_purchasing_organizations`, `document_number_sequences`, `document_number_allocations` |
 
-**80 tabelle nella baseline sorgente: 26 in `foundation`, 23 in `masterdata`, 16 in `taxmanagement`, 15 in `pricing`.** Tenant, utenti, BP, serie, marchi, articoli, listini e associazioni aziendali non sono precaricati dall'SQL. I cataloghi globali Nazioni, Valute e FatturaPA hanno i rispettivi dati iniziali, senza città automatiche. TaxManagement include tipologie, nature italiane e regimi supportati IT/DE/FR, senza configurazioni tenant automatiche. La creazione applicativa di un tenant materializza permessi senza grant e inizializza 11 unità e le tipologie Merce/Servizio, senza categorie o confezioni specifiche. Il runtime ha USAGE sui quattro schemi, non CREATE. I listini e le versioni di prezzo già pubblicate non si eliminano; la rimozione degli articoli mai pubblicati è un'azione protetta. Le tipologie Catalogo inutilizzate sono eliminabili con permesso dedicato e il registro codici è append-only. Gli accessi aziendali `role_company` sono sostituibili per revocare l'autorità. I guard di dominio appartengono allo schema responsabile; il trigger timestamp riusa `foundation.set_updated_at`.
+**89 tabelle nella baseline sorgente: 26 in `foundation`, 23 in `masterdata`, 16 in `taxmanagement`, 15 in `pricing`, 9 in `document`.** Tenant, utenti, BP, serie, marchi, articoli, listini e associazioni aziendali non sono precaricati dall'SQL. I cataloghi globali Nazioni, Valute e FatturaPA hanno i rispettivi dati iniziali, senza città automatiche. TaxManagement include tipologie, nature italiane e regimi supportati IT/DE/FR; DocumentManagement include 15 tipologie documentali di sistema. Nessuno dei due preconfigura i tenant. La creazione applicativa di un tenant materializza permessi senza grant e inizializza 11 unità e le tipologie Merce/Servizio, senza categorie o confezioni specifiche. Il runtime ha USAGE sui cinque schemi, non CREATE. I listini e le versioni di prezzo già pubblicate non si eliminano; la rimozione degli articoli mai pubblicati è un'azione protetta. Le tipologie Catalogo inutilizzate sono eliminabili con permesso dedicato e il registro codici è append-only. Gli accessi aziendali `role_company` sono sostituibili per revocare l'autorità. I guard di dominio appartengono allo schema responsabile; il trigger timestamp riusa `foundation.set_updated_at`.
 
 La sola eccezione fiscale al divieto di DELETE del runtime riguarda `tax_rule_conditions`: la sostituzione controllata di condizioni Draft è consentita, mentre i guard impediscono modifiche e cancellazioni sulle versioni pubblicate o ritirate. Radici e versioni delle regole non sono eliminabili.
 
@@ -275,6 +276,8 @@ L'installazione esistente ha già ricevuto le evoluzioni BP; non richiede alcuna
 
 Le cinque fasi TaxManagement e gli adeguamenti già pubblicati sono rappresentati direttamente in `taxmanagement.sql` per installazioni nuove. I precedenti frammenti e le migrazioni fiscali sono ritirati dal percorso canonico: non rieseguirli e non usare il consolidato su database popolati. Originali ed evidenze sono conservati privatamente in `/root/.config/enginia360/releases/tax-final-consolidation-20261127/`; questo riordino non richiede SQL sull'installazione esistente. Vedi [baseline TaxManagement](taxmanagement.md#9-baseline-e-fonti-del-contratto).
 
+Lo stato finale di DocumentManagement risiede in `document_foundation.sql`. Gli script già applicati sono nell'[archivio documentale](../database/migrations/archive/document/README.md), con dipendenze e checksum. Non richiedono una nuova applicazione sul database esistente. Vedi [DocumentManagement — Installazione e prove](documentmanagement.md#installazione-e-prove).
+
 ## 5. Moduli backend
 
 Un solo assembly .NET; namespace coerenti con le cartelle, import espliciti e nessuna nuova dipendenza.
@@ -292,6 +295,8 @@ backend/
     Catalog/                         # configurazioni, articoli, figli, marchi e ciclo di vita
     Payments/                        # metodi, condizioni, default e simulazione
     TaxManagement/                   # codici, profili, fiscalità Company, determinazione e calcolo
+    PricingManagement/               # listini, politiche, assegnazioni, determinazione e calcolo
+    DocumentManagement/              # tipologie, impostazioni, sezionali e numerazione documentale
   Infrastructure/Persistence/        # AppDb, mapping, identificatori SQL
   Api/Resources/                     # metadata e CRUD/associazioni condivisi
   Shared/Validation/                 # Check e ApiException

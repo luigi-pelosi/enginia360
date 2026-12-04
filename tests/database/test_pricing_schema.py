@@ -9,6 +9,7 @@ import unittest
 from uuid import uuid4
 
 from database.sql_source import load_foundation_sql
+from tests.database.document_baseline import pre_document_baseline
 
 ROOT = Path(__file__).resolve().parents[2]
 TENANT, OTHER, COMPANY, SISTER, FOREIGN, SALE, PURCHASE, DRAFT = [str(uuid4()) for _ in range(8)]
@@ -112,7 +113,10 @@ class PricingSchemaTests(unittest.TestCase):
         self.psql('CREATE DATABASE direct', 'postgres')
         self.psql(file='/schema/foundation.sql', db='direct')
         schema = self.schema('fresh')
-        self.assertEqual(hashlib.sha256(schema.encode()).hexdigest(), FROZEN_SCHEMA_SHA256)
+        self.psql('CREATE DATABASE pricing_checkpoint', 'postgres')
+        self.psql(pre_document_baseline(), db='pricing_checkpoint')
+        checkpoint = self.schema('pricing_checkpoint')
+        self.assertEqual(hashlib.sha256(checkpoint.encode()).hexdigest(), FROZEN_SCHEMA_SHA256)
         self.assertEqual(self.schema('direct'), schema)
 
     def test_late_install_failure_is_atomic_and_reinstallable(self):

@@ -8,6 +8,7 @@ _CANONICAL_INCLUDES = (
     r'\ir seeds/countries.sql',
     r'\ir taxmanagement.sql',
     r'\ir pricing.sql',
+    r'\ir document_foundation.sql',
 )
 
 

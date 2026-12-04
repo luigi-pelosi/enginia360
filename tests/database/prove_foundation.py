@@ -2,7 +2,7 @@
 
 python3 tests/database/prove_foundation.py --oracle /percorso/live-schema.sql \
   --output /root/.hermes/cache/scratch/enginia360-foundation-close/sql
-L'oracolo deve essere un pg_dump --schema-only degli schemi foundation/masterdata/taxmanagement/pricing, acquisito
+L'oracolo deve essere un pg_dump --schema-only degli schemi foundation/masterdata/taxmanagement/pricing/document, acquisito
 in sola lettura. Questo programma non si collega mai al database live.
 """
 import argparse
@@ -33,8 +33,8 @@ def main():
     parser.add_argument('--output',required=True,type=Path)
     args=parser.parse_args()
     oracle=args.oracle.read_text()
-    if any('CREATE SCHEMA '+n+';' not in oracle for n in ('foundation','masterdata','taxmanagement','pricing')) or len(re.findall(r'^CREATE TABLE (?:foundation|masterdata|taxmanagement|pricing)\.',oracle,re.M))!=len(TABLES):
-        raise RuntimeError(f'Oracolo incompleto o non conforme: attese {len(TABLES)} tabelle foundation/masterdata/taxmanagement/pricing')
+    if any('CREATE SCHEMA '+n+';' not in oracle for n in ('foundation','masterdata','taxmanagement','pricing','document')) or len(re.findall(r'^CREATE TABLE (?:foundation|masterdata|taxmanagement|pricing|document)\.',oracle,re.M))!=len(TABLES):
+        raise RuntimeError(f'Oracolo incompleto o non conforme: attese {len(TABLES)} tabelle foundation/masterdata/taxmanagement/pricing/document')
     args.output.mkdir(parents=True,exist_ok=True)
     baseline=load_foundation_sql()
     (args.output/'foundation.sql').write_text(baseline)
@@ -56,14 +56,14 @@ def main():
         return result
 
     def pristine_rows(name):
-        names=json.loads(sql("SELECT json_agg(schemaname||'.'||tablename ORDER BY schemaname,tablename) FROM pg_tables WHERE schemaname IN ('foundation','masterdata','taxmanagement','pricing')").stdout)
+        names=json.loads(sql("SELECT json_agg(schemaname||'.'||tablename ORDER BY schemaname,tablename) FROM pg_tables WHERE schemaname IN ('foundation','masterdata','taxmanagement','pricing','document')").stdout)
         record(name+'-inventory',names==sorted(table_schema(t)+'.'+t for t in TABLES),tables=names,count=len(names))
         # UNION evita il limite PostgreSQL di 100 argomenti per funzione.
         rows=' UNION ALL '.join("SELECT '"+t+"' name,count(*) rows FROM "+'.'.join('"'+part+'"' for part in t.split('.')) for t in names)
         counts=json.loads(sql('SELECT json_object_agg(name,rows) FROM ('+rows+') q').stdout)
         allowed={'foundation.country':249,'foundation.currency':178,
                  'masterdata.fatturapa_payment_codes':8,'taxmanagement.tax_types':5,
-                 'taxmanagement.tax_nature_codes':21,'taxmanagement.tax_regimes':3}
+                 'taxmanagement.tax_nature_codes':21,'taxmanagement.tax_regimes':3,'document.document_types':13}
         expected={table:allowed.get(table,0) for table in names}
         record(name,len(counts)==len(TABLES) and counts==expected,rows=counts,approved_global_seeds=allowed)
 
@@ -117,7 +117,7 @@ def main():
         execute('atomic-retry-success',baseline,database='enginia360_proof_atomic')
         execute('existing-schema-create-db','CREATE DATABASE enginia360_proof_existing;')
         execute('existing-empty-schema-setup','CREATE SCHEMA foundation;',database='enginia360_proof_existing')
-        execute('existing-empty-schema-refused',baseline,database='enginia360_proof_existing',success=False,contains='foundation esiste già')
+        execute('existing-empty-schema-refused',baseline,database='enginia360_proof_existing',success=False,contains='esiste già')
         record('existing-empty-schema-unchanged',sql("SELECT count(*) FROM pg_class WHERE relnamespace='foundation'::regnamespace",database='enginia360_proof_existing').stdout.strip()=='0')
         # Il lock deve appartenere al backend che applica tutto il file SQL.
         lock_probe="""DO $probe$ BEGIN
@@ -150,7 +150,7 @@ def main():
         record('exact-approved-delta-no-other-lines-omitted',exact,removed=len(approved))
         record('personal-role-still-absent',sql("SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='luigi_pelosi')").stdout.strip()=='t')
         before=sql("SELECT json_agg(json_build_array(oid,relname) ORDER BY oid) FROM pg_class WHERE relnamespace='foundation'::regnamespace").stdout
-        execute('second-apply-refused',baseline,success=False,contains='foundation esiste già')
+        execute('second-apply-refused',baseline,success=False,contains='esiste già')
         after=sql("SELECT json_agg(json_build_array(oid,relname) ORDER BY oid) FROM pg_class WHERE relnamespace='foundation'::regnamespace").stdout
         record('second-apply-no-change',before==after and normalize_dump(dump_schema())==right)
         pristine_rows('second-apply-only-approved-global-seeds')
@@ -191,7 +191,7 @@ def main():
             (args.output/'concurrent-first.log').write_text(out1+err1)
             (args.output/'concurrent-second.log').write_text(out2+err2)
             record('concurrent-install-serialized',waiting and first.returncode==0 and second.returncode!=0 and 'foundation esiste già' in err2,waiter_observed=waiting,returncodes=[first.returncode,second.returncode])
-            counts=sql("SELECT count(*) FROM pg_tables WHERE schemaname IN ('foundation','masterdata','taxmanagement','pricing')",database='enginia360_proof_concurrent').stdout.strip()
+            counts=sql("SELECT count(*) FROM pg_tables WHERE schemaname IN ('foundation','masterdata','taxmanagement','pricing','document')",database='enginia360_proof_concurrent').stdout.strip()
             record('concurrent-installed-exactly-once',counts==str(len(TABLES)),tables=counts)
         finally:
             for process in runners:

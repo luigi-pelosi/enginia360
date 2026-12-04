@@ -1,8 +1,21 @@
 # Enginia360 — Guida rapida
 
-Questa guida spiega accesso, anagrafiche, Business Partner e rapporti aziendali, Pagamenti, Catalogo articoli e servizi, tasse e imposte, magazzini, utenti, autorizzazioni e cataloghi geografici.
+Questa guida spiega accesso, anagrafiche, Business Partner e rapporti aziendali, Pagamenti, Catalogo articoli e servizi, tasse e imposte, configurazione dei documenti, magazzini, utenti, autorizzazioni e cataloghi geografici.
 
 Le schermate sono reali e usano un'organizzazione dimostrativa. Le voci e i pulsanti disponibili dipendono dai tuoi permessi.
+
+## Configurare i documenti
+
+Apri **Impostazioni → Documenti**. In **Tipologie documentali** consulti il catalogo di sistema, che non si modifica. Lo stato **Attivo** nel catalogo non abilita da solo una tipologia per l'azienda.
+
+1. **Crea il sezionale per i numeri interni.** In **Sezionali documentali**, seleziona l'azienda e premi **Nuovo**. Scegli la tipologia e compila codice, nome e regole del progressivo. Per esempio, un sezionale con codice `ND`, formato `{code}/{yyyy}/{seq}`, azzeramento **Annuale**, cinque cifre e progressivo iniziale `1` mostra `ND/2026/00001` nell'**Anteprima** per una data del 2026. Aggiungi sede, validità o **Assegnazioni** commerciali solo per limitare l'uso del sezionale. Premi **Salva**.
+2. **Abilita la tipologia per l'azienda.** In **Configurazioni aziendali**, seleziona la stessa azienda e premi **Nuovo**. Scegli la tipologia, lascia **Attivo**, indica quando assegnare il numero e scegli il **Sezionale predefinito**, se opportuno. Premi **Salva**. Per una **Nota di addebito di acquisto** il numero resta quello del fornitore: usa **Abilita protocollo interno** solo se vuoi assegnare anche un riferimento interno separato.
+3. **Imposta un'eccezione commerciale, se serve.** In **Configurazioni commerciali**, apri **Organizzazioni di vendita** o **Organizzazioni di acquisto**, seleziona la stessa azienda e premi **Nuovo**. Scegli la configurazione aziendale e l'organizzazione. Puoi indicare un sezionale diverso o disattivare l'uso per quella sola organizzazione. Senza eccezioni vale la configurazione aziendale. Una restrizione nelle **Assegnazioni** di un sezionale ne consente l'uso, ma non lo rende predefinito.
+4. **Verifica in Simulazione.** Seleziona azienda, tipologia, data e organizzazione commerciale richiesta, quindi premi **Simula**. L'anteprima non consuma il progressivo. **Progressivi e numerazioni** e **Registro assegnazioni** sono consultabili senza modificare i numeri. In questa fase non puoi creare documenti operativi.
+
+**Se la configurazione non compare** nel selettore commerciale, verifica che sia già salvata per la stessa azienda e per il contesto corrispondente. **Ordine di officina** si configura tra le organizzazioni di vendita. Se la simulazione trova più sezionali alla stessa priorità, indica il **Sezionale richiesto** o imposta un predefinito compatibile. Controlla anche sede, validità e assegnazioni.
+
+**Fatturazione di vendita** è l'ambito condiviso da fatture, note di credito e note di addebito di vendita: usa formati distinti, ad esempio `FV/2026/00001` e `ND/2026/00001`. I sezionali mantengono progressivi separati, ma non possono assegnare lo stesso numero completo nella stessa azienda.
 
 ## 1. Accedere
 
