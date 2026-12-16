@@ -7,6 +7,8 @@ namespace Enginia360.Modules.Geography;
 public static class AddressLookup
 {
     public const string Path="/api/addresses/autocomplete";
+    private const string PartnerSearch = "business-partner-search";
+    private const string DocumentPartnerSearch = "document-partner-search";
     public sealed record Query(string Field,string Text,string CountryCode,string City,string Province,string Language);
     public sealed record Item(string label,string address,string city,string province,string postalCode,string countryCode,string? region=null);
     public sealed record Reply(Item[] items,string attribution);
@@ -25,7 +27,7 @@ public static class AddressLookup
     internal static string Resource(HttpContext ctx)
     {
         if(!ctx.Request.Query.TryGetValue("resource",out var values)) return "sites";
-        Check.Require(values.Count==1 && values[0] is "sites" or "business-partners");
+        Check.Require(values.Count==1 && values[0] is "sites" or "business-partners" or PartnerSearch or DocumentPartnerSearch);
         return values[0]!;
     }
     internal static async Task<string> Authorize(HttpContext ctx)
@@ -33,7 +35,14 @@ public static class AddressLookup
         // La whitelist precede la composizione delle policy native finite.
         var resource=Resource(ctx);
         var service=ctx.RequestServices.GetRequiredService<Microsoft.AspNetCore.Authorization.IAuthorizationService>();
-        Check.Require((await service.AuthorizeAsync(ctx.User,ctx,resource+".create")).Succeeded || (await service.AuthorizeAsync(ctx.User,ctx,resource+".update")).Succeeded,403,"forbidden");
+        async Task<bool> Allows(string policy) => (await service.AuthorizeAsync(ctx.User, ctx, policy)).Succeeded;
+        var allowed = resource switch
+        {
+            PartnerSearch => await Allows("business-partners.read"),
+            DocumentPartnerSearch => await Allows("document-structure.preview"),
+            _ => await Allows(resource + ".create") || await Allows(resource + ".update")
+        };
+        Check.Require(allowed, 403, "forbidden");
         return resource;
     }
     public static async Task Prepare(HttpContext ctx,AppDb db)
@@ -41,6 +50,8 @@ public static class AddressLookup
         var resource=await Authorize(ctx);
         Security.State(ctx).Tenant(ctx,resource);
         var query=ParseQuery(ctx);
+        // Il filtro di ricerca espone solo la geografia di catalogo, non il lookup dell'editor.
+        if (resource is PartnerSearch or DocumentPartnerSearch) Check.Require(query.Field == "city");
         // La ricerca locale termina nella transazione autorizzata dal middleware.
         ctx.Items[typeof(Reply)]=await Geography.Local(db,query,ctx.RequestAborted);
     }

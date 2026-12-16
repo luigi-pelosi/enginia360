@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Enginia360.Api.Resources;
 using Enginia360.Infrastructure.Persistence;
+using Enginia360.Modules.BusinessPartners;
 using Enginia360.Modules.Catalog;
 using Enginia360.Modules.Identity;
 using Enginia360.Shared.Validation;
@@ -119,11 +120,13 @@ internal static class PricingDeterminationEndpoints
 
     private static async Task<IResult> Lookups(HttpContext ctx, AppDb db)
     {
-        ValidateQuery(ctx, "tenantId", "kind", "companyId", "direction", "itemId", "search", "page", "pageSize");
+        string[] fields = ["kind", "companyId", "direction", "itemId", "search", "page", "pageSize",
+            ..BusinessPartnerSearch.Fields(ctx.Request.Query["kind"] == "partners" ? BusinessPartnerSearch.Scope.Identity : BusinessPartnerSearch.Scope.None)];
+        ValidateQuery(ctx, ["tenantId", ..fields]);
         await Security.Authorize(ctx, PricingPermissions.Simulate);
         var access = await PricingAccess.Load(ctx, db);
         var query = ctx.Request.Query;
-        var paging = PricingItemInput.Query(query, default, "kind", "companyId", "direction", "itemId", "search", "page", "pageSize");
+        var paging = PricingItemInput.Query(query, default, fields);
         var kind = query["kind"].ToString();
         var allowed = access.CompaniesFor(PricingPermissions.Simulate);
         Check.Require(allowed.Length > 0, 403, "forbidden");
@@ -138,6 +141,8 @@ internal static class PricingDeterminationEndpoints
             if (!direction.HasValue) throw Invalid("direction");
         }
         if (kind == "units" && !item.HasValue || kind != "units" && item.HasValue) throw Invalid("itemId");
+        var advanced = BusinessPartnerSearch.Parse(query, kind == "partners" ? BusinessPartnerSearch.Scope.Identity : BusinessPartnerSearch.Scope.None,
+            "pricing_invalid_field");
         const string search = "(@search::text IS NULL OR strpos(lower(concat_ws(' ',q.code,q.name)), lower(@search))>0)";
         var projection = kind switch
         {
@@ -148,7 +153,7 @@ internal static class PricingDeterminationEndpoints
             "currencies" => "SELECT code::text AS id, code::text, name FROM foundation.currency WHERE is_enabled",
             "partners" => $"""
                 SELECT b.id::text, b.code, coalesce(b.legal_name,nullif(concat_ws(' ',b.first_name,b.last_name),''),b.code) AS name
-                {PricingDeterminationReader.PartnerSource}
+                {PricingDeterminationReader.PartnerSource} AND {BusinessPartnerSearch.Match("b")} AND {advanced.Match("b")}
                 """,
             "items" => $"""
                 SELECT i.id::text, i.code, i.name {CatalogPricingEligibilityReader.Eligible}
@@ -163,7 +168,7 @@ internal static class PricingDeterminationEndpoints
         var sql = $"""
             WITH filtered AS MATERIALIZED (
                 SELECT q.id,q.code,q.name, coalesce(lower(q.code)=lower(@search::text),false) AS exact_code
-                FROM ({projection}) q WHERE {(kind == "items" ? "TRUE" : search)}
+                FROM ({projection}) q WHERE {(kind is "items" or "partners" ? "TRUE" : search)}
                 AND (@company::uuid IS NULL OR EXISTS (SELECT 1 FROM foundation.company c WHERE c.tenant_id=@tenant AND c.id=@company AND c.is_enabled))
             ), page AS (
                 SELECT * FROM filtered ORDER BY exact_code DESC,lower(name),id LIMIT @limit OFFSET @offset
@@ -171,9 +176,10 @@ internal static class PricingDeterminationEndpoints
             SELECT jsonb_build_object('items',coalesce((SELECT jsonb_agg(to_jsonb(page)-'exact_code' ORDER BY exact_code DESC,lower(name),id) FROM page),'[]'::jsonb),
                 'total',(SELECT count(*) FROM filtered),'page',@page,'pageSize',@limit)::text
             """;
-        await using var cmd = await db.Command(sql, ("tenant", access.TenantId), ("allowed", allowed), ("company", company),
+        await using var cmd = await db.Command(sql, [("tenant", access.TenantId), ("allowed", allowed), ("company", company),
             ("sale", direction == PriceListDirection.SALE), ("item", item), ("search", paging.Search), ("page", paging.Page),
-            ("limit", paging.PageSize), ("offset", ((long)paging.Page - 1) * paging.PageSize));
+            ("limit", paging.PageSize), ("offset", ((long)paging.Page - 1) * paging.PageSize),
+            ..BusinessPartnerSearch.Parameters(access.TenantId, paging.Search), ..advanced.Parameters]);
         var result = JsonSerializer.Deserialize<JsonElement>((string)(await cmd.ExecuteScalarAsync(ctx.RequestAborted))!);
         if (kind != "companies") return Results.Ok(result);
         return Results.Ok(new

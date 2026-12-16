@@ -33,7 +33,7 @@ internal sealed class PricingAssignmentStore(AppDb db, PricingAccess access, Pri
         """;
 
     public static string PartnerSource => $"""
-        (SELECT cbp.tenant_id, cbp.company_id, b.id, b.code, {PartnerLabel} AS name,
+        (SELECT cbp.tenant_id, cbp.company_id, b.id, b.code, b.legal_name, b.first_name, b.last_name, {PartnerLabel} AS name,
             CASE cr.role_code WHEN 'CUSTOMER' THEN 'SALE' ELSE 'PURCHASE' END AS direction
          {BusinessPartnerEligibility.Joins}
          JOIN masterdata.company_business_partner_role cr ON (cr.tenant_id,cr.company_business_partner_id)=(cbp.tenant_id,cbp.id)
@@ -48,9 +48,10 @@ internal sealed class PricingAssignmentStore(AppDb db, PricingAccess access, Pri
                 SELECT 1 FROM {PartnerSource} p WHERE (p.tenant_id,p.company_id,p.direction)=(r.tenant_id,r.company_id,r.direction) AND p.id=@partner)))
             AND ({PricingConditionStore.Match} OR (@search::text IS NOT NULL AND
                 (strpos(lower(coalesce(r.target_name,'')),lower(@search))>0 OR strpos(lower(coalesce(r.target_code,'')),lower(@search))>0 OR
-                 strpos(lower(coalesce(r.business_partner_name,'')),lower(@search))>0 OR strpos(lower(coalesce(r.business_partner_code,'')),lower(@search))>0)))
+                 EXISTS(SELECT 1 FROM masterdata.business_partner b WHERE b.tenant_id=r.tenant_id AND b.id=r.business_partner_id
+                     AND {BusinessPartnerSearch.Match("b")}))))
             """, "lower(r.name),r.id", query, args:[("companies",companies),("direction",direction),("status",status),
-                 ("partner",partner),("target",target),("search",query.Search)]);
+                 ("partner",partner),("target",target),("search",query.Search),..BusinessPartnerSearch.Parameters(access.TenantId,query.Search)]);
 
     public async Task<JsonElement> Find(HttpContext ctx, Guid id, string action, bool locked = false)
     {
@@ -115,7 +116,7 @@ internal sealed class PricingAssignmentStore(AppDb db, PricingAccess access, Pri
 
     public Task<int> Delete(Guid id) => Guard(() => sql.Execute($"DELETE FROM {family.Table} WHERE tenant_id=@t AND id=@id",("id",id)));
 
-    public Task<object> Options(string kind, Guid company, string direction, PricingItemQuery query)
+    public Task<object> Options(string kind, Guid company, string direction, PricingItemQuery query, BusinessPartnerSearch.Advanced advanced)
     {
         var (source, filter) = kind switch
         {
@@ -126,8 +127,10 @@ internal sealed class PricingAssignmentStore(AppDb db, PricingAccess access, Pri
             "items" when family.IsList => ("masterdata.catalog_item","r.status='ACTIVE'"),
             _ => throw PricingConditionInput.Invalid("kind")
         };
-        return sql.Page(source,$"{filter} AND {PricingConditionStore.Match}","lower(r.name),r.id",query,
-            "jsonb_build_object('id',r.id,'code',r.code,'name',r.name)",("company",company),("direction",direction),("search",query.Search));
+        var match = kind == "partners" ? $"{BusinessPartnerSearch.Match("r")} AND {advanced.Match("r")}" : PricingConditionStore.Match;
+        return sql.Page(source,$"{filter} AND {match}","lower(r.name),r.id",query,
+            "jsonb_build_object('id',r.id,'code',r.code,'name',r.name)",[("company",company),("direction",direction),("search",query.Search),
+                ..BusinessPartnerSearch.Parameters(access.TenantId,query.Search),..advanced.Parameters]);
     }
 
     public async Task Audit(Guid actor, string actorName, string action, JsonElement? before, JsonElement? after)

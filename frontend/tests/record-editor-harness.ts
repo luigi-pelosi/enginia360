@@ -30,7 +30,9 @@ export function partnerHarness(file='business-partner-workspace', locale='en', r
    if(modules[name]) return modules[name];
    const source=readFileSync(new URL(`../${name.slice(2)}${name.startsWith('@/components/')?'.tsx':'.ts'}`,import.meta.url),'utf8'), module={exports:{}};
    const code=ts.transpileModule(source + (name === '@/components/workspace' ? '\nexport {RecordEditor, clearRecordRecovery};' : ''),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText;
-   runInNewContext(code,{module,exports:module.exports,require:resolve,console,setTimeout,clearTimeout,AbortController,Intl,URL,URLSearchParams,sessionStorage:storage});modules[name]=module.exports;return module.exports;
+   const importer=(dependency:string)=>resolve(dependency.startsWith('./')?name.slice(0,name.lastIndexOf('/')+1)+dependency.slice(2).replace(/\.tsx?$/,''):dependency);
+   modules[name]=module.exports;
+   runInNewContext(code,{module,exports:module.exports,require:importer,console,setTimeout,clearTimeout,AbortController,Intl,URL,URLSearchParams,sessionStorage:storage});return module.exports;
   }
   return require(name);
  };

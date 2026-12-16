@@ -24,6 +24,20 @@ internal sealed class DocumentInput
 
     public static ApiException Invalid(string field) => new(400, "document_invalid_field", field);
     public bool Has(string field) => values.ContainsKey(field);
+    public JsonElement Value(string field) => values.TryGetValue(field, out var value) ? value : throw Invalid(field);
+
+    public JsonElement Array(string field, int max) => values.TryGetValue(field, out var value) && value.ValueKind == JsonValueKind.Array
+        && value.GetArrayLength() <= max ? value : throw Invalid(field);
+
+    public string RawString(string field, int max)
+    {
+        if (!values.TryGetValue(field, out var value) || value.ValueKind != JsonValueKind.String) throw Invalid(field);
+        var text = Resources.ReadString(value);
+        return text.Length <= max ? text : throw Invalid(field);
+    }
+
+    public string? OptionalText(string field, int max) => !values.TryGetValue(field, out var value) || value.ValueKind == JsonValueKind.Null
+        ? null : Text(field, max);
 
     public string? Text(string field, int max, bool optional = false)
     {

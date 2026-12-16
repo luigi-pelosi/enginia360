@@ -152,12 +152,46 @@
       "sourcePath": "registry/new-york-v4/ui/alert.tsx",
       "sourceSha256": "d03dcae5cdb63c381c1144ca9a0c49ba0e46466967d7deb94662034042acb034",
       "localPath": "components/ui/alert.tsx"
+    },
+    {
+      "name": "item",
+      "url": "https://ui.shadcn.com/r/styles/new-york-v4/item.json",
+      "registrySha256": "b8ad17f300d4de1dcee9b2b07abd3e7a97829cb7fcaaa4f6a9abee97504217e9",
+      "sourcePath": "registry/new-york-v4/ui/item.tsx",
+      "sourceSha256": "9ade8136f010284b7ec0142f52606616dd4b23798012e75a9fc6aac1fb2d792e",
+      "localPath": "components/ui/item.tsx"
+    },
+    {
+      "name": "tabs",
+      "url": "https://ui.shadcn.com/r/styles/new-york-v4/tabs.json",
+      "registrySha256": "49320e6dcf56570753bb14ed3f5d66acf07d12e183c0e9024466995b25be5b1d",
+      "sourcePath": "registry/new-york-v4/ui/tabs.tsx",
+      "sourceSha256": "e1df6e2f95ece373ca909c1d54b8ba8cf4c47dd425c1784bbb9a01c38dd0936b",
+      "localPath": "components/ui/tabs.tsx"
+    },
+    {
+      "name": "resizable",
+      "url": "https://ui.shadcn.com/r/styles/radix-nova/resizable.json",
+      "registrySha256": "9435a1280e02d9a42fb58d3cf740e83179b87029e4b90969882ba4bb598aacd3",
+      "sourcePath": "registry/radix-nova/ui/resizable.tsx",
+      "sourceSha256": "c45c4e1a32aefb83d60406366e2368b9d8a6e772406f8b964154e7202d6304f7",
+      "localPath": "components/ui/resizable.tsx"
+    },
+    {
+      "name": "scroll-area",
+      "url": "https://ui.shadcn.com/r/styles/new-york-v4/scroll-area.json",
+      "registrySha256": "a5e2e040b90e584c5282ee7ea758d1af5f5fbd88ecc89f11dddb098462d1e865",
+      "sourcePath": "registry/new-york-v4/ui/scroll-area.tsx",
+      "sourceSha256": "8b73bb9be51300079c7f561bafbe43ee10f6f464cf39c8c1b25123cd4edb94dd",
+      "localPath": "components/ui/scroll-area.tsx"
     }
   ],
   "adaptations": [
     "registry aliases mapped to local aliases",
     "cn resolved to existing @/lib/utils",
-    "built-in screen-reader strings localized with next-intl"
+    "built-in screen-reader strings localized with next-intl",
+    "resizable uses the Radix registry wrapper for react-resizable-panels v4",
+    "scroll-area exposes viewport classes for responsive layout and content insets"
   ],
   "theme": {
     "url": "https://ui.shadcn.com/r/colors/neutral.json",

@@ -1,13 +1,15 @@
 "use client";
 
 import {useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode} from 'react';
-import {Eye, Pencil, Plus, RefreshCw, Trash2, X} from 'lucide-react';
+import {ChevronLeft, Eye, Pencil, Plus, RefreshCw, Trash2, X} from 'lucide-react';
 import {useLocale, useTranslations} from 'next-intl';
+import {DocumentLanguageSelect} from '@/components/document-language-select';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter} from '@/components/ui/alert-dialog';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Card} from '@/components/ui/card';
+import {Checkbox} from '@/components/ui/checkbox';
 import {Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter} from '@/components/ui/dialog';
 import {FilterBar} from '@/components/ui/filter-bar';
 import {Input} from '@/components/ui/input';
@@ -16,12 +18,15 @@ import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from '@/c
 import {ServerSearch} from '@/components/ui/server-search';
 import {Switch} from '@/components/ui/switch';
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow, type TableKind} from '@/components/ui/table';
+import {Textarea} from '@/components/ui/textarea';
 import {ApiError, api} from '@/lib/api';
+import {systemLocaleLabel} from '@/lib/locales';
 import type {DocumentSection, Session} from '@/lib/model';
-import {blankDocumentEditor, companyLookup, documentCan, documentCommand, documentFields, documentKey, documentListPath,
-  documentPageSize, documentPath, documentRowEditor, freshCompany, initialDocumentState, isDocumentIdentity,
-  localDocumentDate, optionsLookup, previewCommand, readDocumentRecovery, requireDocumentAuthority, sameOrganizationIds,
-  simulationCommand, validateDocument, type DocumentAction, type DocumentCompany, type DocumentEditor, type DocumentPage,
+import {effectivePartyRoles, fixedPartyRoles} from '../lib/document-structure.ts';
+import {blankDocumentEditor, companyLookup, documentCan, documentCommand, documentCustomizationFields, documentCustomizationModes, documentFields, documentKey, documentListPath,
+  documentPageSize, documentPath, documentRequiredPartyRoles, documentRowEditor, freshCompany, initialDocumentState, invalidDocumentCustomization, isDocumentIdentity,
+  localDocumentDate, optionsLookup, previewCommand, readDocumentRecovery, requireDocumentAuthority, sameDocumentCustomization, sameOrganizationIds,
+  simulationCommand, validateDocument, type DocumentAction, type DocumentCompany, type DocumentCustomization, type DocumentCustomizationField, type DocumentCustomizationRule, type DocumentEditor, type DocumentPage,
   type DocumentRef, type DocumentRow, type DocumentScope, type DocumentState, type DocumentView, type OptionKind, type SimulationDraft} from '@/lib/documents';
 
 const sections: Record<DocumentView, string[]> = {
@@ -87,8 +92,105 @@ function EnumField({id, label, value, options, optionLabel, onChange, required, 
   </Select></div>;
 }
 
+function customizationFieldLabel(field: DocumentCustomizationField, d: Translator, s: Translator) {
+  return field==='siteId' ? d(field) : s(field==='currencyCode' ? 'currency' : field);
+}
+
+function customizationReference(editor: DocumentEditor, field: 'siteId'|'currencyCode', value?: string) {
+  if (!value) return null;
+  const ref = editor.customizationReferences?.[field] ?? editor.row?.customizationReferences?.[field];
+  return ref?.id===value ? ref : {id:value,name:field==='currencyCode'?value:''};
+}
+
+function CustomizationDefaultLookup({lookup, field, label, value, disabled, onChange}: {
+  lookup:LookupContext;field:'siteId'|'currencyCode';label:string;value:DocumentRef|null;disabled:boolean;onChange:(ref:DocumentRef|null)=>void;
+}) {
+  const {scope,section,companyId}=lookup;
+  const load=useCallback((req:Request)=>api<DocumentPage<DocumentRef>>(
+    scope(optionsLookup(section,companyId!,field==='siteId'?'sites':'currencies',req)), 'GET', undefined, {signal:req.signal}
+  ),[scope,section,companyId,field]);
+  return <Lookup id={`document-customization-default-${field}`} label={label} load={load} value={value}
+    disabled={disabled||!companyId} onChange={onChange}/>;
+}
+
+function CustomizationFields({lookup,editor,disabled,onChange}: {
+  lookup:LookupContext;editor:DocumentEditor;disabled:boolean;onChange:(editor:DocumentEditor)=>void;
+}) {
+  const d=useTranslations('documents'), s=useTranslations('documentStructure');
+  const customization=editor.customization??editor.row?.customization;
+  const additionalRoles=customization?.requiredPartyRoles??[];
+  const contextType=editor.refs.documentTypeId?.commercialContextType??editor.row?.commercialContextType;
+  const fixedRoles=fixedPartyRoles(contextType), requiredRoles=effectivePartyRoles(contextType,additionalRoles);
+  const fixedFields=['companyId','documentDate',...(contextType==='SALES'?['salesOrganizationId']:contextType==='PURCHASE'?['purchasingOrganizationId']:[])];
+  function setRule(field:DocumentCustomizationField, rule:DocumentCustomizationRule, reference?:DocumentRef|null) {
+    if (disabled) return;
+    const refField=field==='siteId'||field==='currencyCode'?field:undefined;
+    onChange({...editor,customization:{...customization,fields:{...customization?.fields,[field]:rule}},
+      customizationReferences:refField&&reference!==undefined?{...editor.customizationReferences,[refField]:reference}:editor.customizationReferences});
+  }
+  return <>
+    <fieldset className="min-w-0 rounded-md border p-3">
+      <legend className="px-1 text-sm font-medium">{d('fixedFields')}</legend>
+      <p className="mb-2 text-sm text-muted-foreground">{d('fixedFieldsHint')}</p>
+      <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{fixedFields.map(field=><div key={field} className="flex flex-wrap items-center gap-2">
+        <dt>{d(field)}</dt><dd><Badge variant="secondary">{d('REQUIRED')}</Badge></dd>
+      </div>)}</dl>
+    </fieldset>
+    <div className="grid gap-3">
+      {documentCustomizationFields.map(field=>{
+        const label=customizationFieldLabel(field,d,s), rule=customization?.fields?.[field]??{mode:'OPTIONAL' as const};
+        const showDefault=rule.mode!=='HIDDEN'&&field!=='externalDocumentNumber';
+        const refField=field==='siteId'||field==='currencyCode'?field:undefined;
+        const DefaultInput=field.endsWith('Notes')?Textarea:Input;
+        const id=`document-customization-default-${field}`;
+        return <fieldset key={field} className="grid min-w-0 gap-3 rounded-md border p-3 sm:grid-cols-[minmax(9rem,1fr)_minmax(0,2fr)]">
+          <legend className="px-1 text-sm font-medium">{label}</legend>
+          <EnumField id={`document-customization-mode-${field}`} label={d('fieldMode')} value={rule.mode} disabled={disabled}
+            options={[...documentCustomizationModes]} optionLabel={d} onChange={mode=>{
+              const next=documentCustomizationModes.find(option=>option===mode);
+              if (next) setRule(field,next==='HIDDEN'?{mode:next}:{...rule,mode:next},next==='HIDDEN'?null:undefined);
+            }}/>
+          {showDefault&&(refField?<CustomizationDefaultLookup lookup={lookup} field={refField} label={d('defaultValue')} disabled={disabled}
+            value={customizationReference(editor,refField,rule.defaultValue)} onChange={ref=>setRule(field,{mode:rule.mode,defaultValue:ref?.id},ref)}/>
+            :field==='languageCode'?<DocumentLanguageSelect id={id} label={d('defaultValue')} disabled={disabled}
+              value={rule.defaultValue} emptyLabel={d('followSystemLanguage')} onChange={value=>setRule(field,{mode:rule.mode,defaultValue:value||undefined})}/>
+            :<div className="grid min-w-0 gap-1.5"><Label htmlFor={id}>{d('defaultValue')}</Label><DefaultInput id={id} disabled={disabled}
+              value={rule.defaultValue??''} onChange={event=>setRule(field,{...rule,defaultValue:event.target.value})}/></div>)}
+        </fieldset>;
+      })}
+    </div>
+    <fieldset className="grid min-w-0 gap-2 rounded-md border p-3 sm:grid-cols-2 lg:grid-cols-3">
+      <legend className="px-1 text-sm font-medium">{d('requiredParties')}</legend>
+      {documentRequiredPartyRoles.map(role=>{
+        const id=`document-required-party-${role}`, roleDisabled=disabled||fixedRoles.includes(role);
+        return <div key={role} className="flex min-w-0 items-center gap-2"><Checkbox id={id} disabled={roleDisabled} checked={requiredRoles.includes(role)}
+          onCheckedChange={checked=>{
+            if (!roleDisabled&&checked!=='indeterminate') onChange({...editor,customization:{...customization,
+              requiredPartyRoles:documentRequiredPartyRoles.filter(item=>item===role?checked:additionalRoles.includes(item))}});
+          }}/><Label htmlFor={id}>{s(role)}</Label></div>;
+      })}
+    </fieldset>
+  </>;
+}
+
+function CustomizationSummary({row}:{row:DocumentRow}) {
+  const d=useTranslations('documents'), s=useTranslations('documentStructure');
+  const rules=row.customization?.fields, roles=effectivePartyRoles(row.commercialContextType,row.customization?.requiredPartyRoles);
+  return <section aria-label={d('customization')} className="grid gap-2">
+    <p className="font-medium">{d('customization')}</p>
+    <dl className="grid gap-2 sm:grid-cols-2">{documentCustomizationFields.map(field=>{
+      const rule=rules?.[field];
+      if (!rule) return null;
+      const reference=field==='siteId'||field==='currencyCode'?row.customizationReferences?.[field]:undefined;
+      if (field==='languageCode') return <div key={field}><dt>{s(field)}</dt><dd>{d(rule.mode)}{rule.mode!=='HIDDEN'&&` · ${systemLocaleLabel(rule.defaultValue) ?? d('followSystemLanguage')}`}</dd></div>;
+      const defaultValue=reference&&reference.id===rule.defaultValue?[reference.code,reference.name].filter(Boolean).join(' · '):field==='siteId'?undefined:rule.defaultValue;
+      return <div key={field}><dt>{customizationFieldLabel(field,d,s)}</dt><dd className="[overflow-wrap:anywhere]">{d(rule.mode)}{defaultValue&&` · ${defaultValue}`}</dd></div>;
+    })}<div><dt>{d('requiredParties')}</dt><dd>{roles.map(role=>s(role)).join(', ')||'—'}</dd></div></dl>
+  </section>;
+}
+
 export function DocumentWorkspace({section, session, tenant, scope, onError, heading}: {section:DocumentSection; session:Session; tenant:string; scope:DocumentScope; onError:(e:unknown)=>string; heading:ReactNode}) {
-  const t = useTranslations('app'), d = useTranslations('documents'), r = useTranslations('resources'), locale = useLocale();
+  const t = useTranslations('app'), d = useTranslations('documents'), s = useTranslations('documentStructure'), locale = useLocale();
   const [state,setState] = useState<DocumentState>(initialDocumentState), [ready,setReady] = useState(false);
   const [authority,setAuthority] = useState<DocumentCompany>(), [result,setResult] = useState<DocumentPage<DocumentRow>>();
   const [historyCompany,setHistoryCompany] = useState<string>();
@@ -117,6 +219,7 @@ export function DocumentWorkspace({section, session, tenant, scope, onError, hea
   },[ready,state.company,scope,section,types,revision]);
   const authorizedCompany = authority?.id === companyId && !!authority;
   const canList = types || authorizedCompany && exact('read');
+  const companyPage = section==='document-company-settings' && !!edit && canList && (!state.pending || busy);
   useEffect(() => {
     setHistoryCompany(undefined);
     if (section !== 'document-series' || !state.company || !edit?.row ||
@@ -130,7 +233,7 @@ export function DocumentWorkspace({section, session, tenant, scope, onError, hea
   const path = simulation ? '' : documentListPath(section,state,companyId);
   useEffect(() => {
     setResult(undefined);setListError('');
-    if (!ready || !path || !canList) return;
+    if (!ready || !path || !canList || companyPage) return;
     const controller=new AbortController();
     const timer=setTimeout(() => {
       void api<DocumentPage<DocumentRow>>(scope(path),'GET',undefined,{signal:controller.signal}).then(page => {
@@ -141,19 +244,21 @@ export function DocumentWorkspace({section, session, tenant, scope, onError, hea
       }).catch(() => {if (!controller.signal.aborted) setListError(d('lookupError'));});
     },180);
     return () => {clearTimeout(timer);controller.abort();};
-  },[scope,path,canList,ready,revision,state.page,d]);
+  },[scope,path,canList,ready,revision,state.page,d,companyPage]);
   const companies=useCallback((req:Request)=>api<DocumentPage<DocumentCompany>>(scope(companyLookup(section,req.search,req.page,req.pageSize)),'GET',undefined,{signal:req.signal}),[scope,section]);
   function selectCompany(company:DocumentCompany|null) {
     setAuthority(company ?? undefined);setState(old=>({...old,company:company ?? undefined,page:1,editor:undefined,simulation:undefined,series:undefined}));setError('');
   }
   function setEditor(next:DocumentEditor|undefined) {setState(old=>({...old,editor:next}));setError('');}
-  async function sameRecord(id:string) {return api<DocumentRow>(scope(documentPath(`${section}/${id}`,{companyId})));}
+  async function sameRecord(id:string) {return api<DocumentRow>(scope(documentPath(`${section}/${encodeURIComponent(id)}`,{companyId})));}
   function outcome(next: DocumentState) {sessionStorage.setItem(key,JSON.stringify(next));setState(next);}
   async function write(action:DocumentAction, draft:DocumentEditor, assignments=false) {
-    if (simulation || !state.company || !authorizedCompany || !exact(action) || running.current || state.pending) return;
+    if (simulation || !state.company || !authorizedCompany || !canList || !exact(action) || running.current || state.pending) return;
     if (action !== 'delete' && !assignments) {
       const field=validateDocument(section,draft.values);
       if (field) {setEditor({...draft,tab:'general'});setError(d('validation',{field:d(field)}));return;}
+      const customField=section==='document-company-settings' && invalidDocumentCustomization(draft.customization);
+      if (customField) {setEditor({...draft,tab:'customization'});setError(d('validation',{field:customizationFieldLabel(customField,d,s)}));return;}
     }
     running.current=true;setBusy(true);setError('');setNotice('');
     const command=documentCommand(section,state.company.id,draft,action,assignments);
@@ -174,13 +279,28 @@ export function DocumentWorkspace({section, session, tenant, scope, onError, hea
         const actual=await sameRecord(saved.id);
         if (actual.version!==saved.version || actual.id!==saved.id || (section==='document-series' && !sameOrganizationIds(actual.organizationIds as string[],saved.organizationIds as string[])))
           throw new Error('registration_not_verified');
+        if (section==='document-company-settings' && (
+          (action==='update' && (saved.id!==draft.row?.id || saved.version!==Number(draft.row?.version)+1)) ||
+          !sameDocumentCustomization(actual.customization,saved.customization) ||
+          !sameDocumentCustomization(actual.customization,(command.body?.customization as DocumentCustomization|undefined) ?? draft.row?.customization)
+        )) throw new Error('registration_not_verified');
         if (assignments) draft={...draft,row:actual,organizations:documentRowEditor(section,actual,'update').organizations};
       }
       outcome({...state,pending:undefined,editor:assignments ? draft:undefined});setDeleting(undefined);setNotice(d(action==='delete'?'deleted':'saved'));refresh(x=>x+1);
     } catch (reason) {
       const definite=reason instanceof ApiError && reason.status>=400 && reason.status<500;
-      if (tracked && !accepted && definite) outcome({...state,pending:undefined});
-      setError(tracked && (accepted || !definite) ? d('pending') : failure(reason));
+      let message=failure(reason);
+      if (tracked && !accepted && definite) {
+        const customizationError=section==='document-company-settings' && reason.field?.startsWith('customization');
+        const tab=customizationError?'customization':section==='document-company-settings'&&documentFields(section).includes(reason.field??'')?'general':undefined;
+        outcome({...state,pending:undefined,editor:tab ? {...draft,tab} : state.editor});
+        if (customizationError) {
+          const field=documentCustomizationFields.find(field=>reason.field?.split('.')[2]===field);
+          if (field) message=d('validation',{field:customizationFieldLabel(field,d,s)});
+          else if (reason.field?.startsWith('customization.requiredPartyRoles')) message=d('validation',{field:d('requiredParties')});
+        }
+      }
+      setError(tracked && (accepted || !definite) ? d('pending') : message);
       if (tracked && (accepted || !definite)) {setDeleting(undefined);refresh(x=>x+1);}
     } finally {running.current=false;setBusy(false);}
   }
@@ -222,27 +342,28 @@ export function DocumentWorkspace({section, session, tenant, scope, onError, hea
     ...(['document-sequences','document-allocations'].includes(section) && authorizedCompany ? [{key:'series',minWidth:200,content:<Reference lookup={lookup} field="seriesId" kind="series" value={state.series} onChange={series=>setState(old=>({...old,series:series??undefined,page:1}))}/>}]:[]),
   ]}/>;
   return <div className="grid min-w-0 gap-4" data-document-workspace={section}>
-    {title}
-    {!types && <div className="w-full max-w-sm"><Lookup id="document-company" label={d('companyId')} required value={state.company} load={companies} onChange={selectCompany} disabled={busy||!!state.pending}/></div>}
+    {!companyPage && <>{title}
+    {!types && <div className="w-full max-w-sm"><Lookup id="document-company" label={d('companyId')} required value={state.company} load={companies} onChange={selectCompany} disabled={busy||!!state.pending}/></div>}</>}
     {error && (!edit || state.pending) && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
     {notice && <p role="status">{notice}</p>}
     {state.pending && <Alert><AlertDescription><p>{d('pending')}</p><div className="flex flex-wrap gap-2"><Button variant="outline" type="button" disabled={busy || !canList} onClick={()=>void checkOutcome()}>{d('checkOutcome')}</Button>
       {reviewed && <Button variant="outline" type="button" onClick={()=>{outcome({...state,pending:undefined,editor:undefined});setReviewed(false);setError('');refresh(x=>x+1);}}>{d('reviewed')}</Button>}</div>
-      {reviewed && <div>{review.length===0?d('notFoundReview'):d('ambiguousReview')}{review.map(row=><dl key={row.id} className="mt-2 grid grid-cols-2 gap-1">{documentFields(section).map(field=><div key={field}><dt>{d(field)}</dt><dd>{display(row,field)}</dd></div>)}</dl>)}</div>}
+      {reviewed && <div>{review.length===0?d('notFoundReview'):d('ambiguousReview')}{review.map(row=><div key={row.id} className="mt-2 grid min-w-0 gap-2"><dl className="grid grid-cols-2 gap-1">{documentFields(section).map(field=><div key={field}><dt>{d(field)}</dt><dd>{display(row,field)}</dd></div>)}</dl>
+        {section==='document-company-settings' && <CustomizationSummary row={row}/>}</div>)}</div>}
     </AlertDescription></Alert>}
-    {simulation ? authorizedCompany && exact('simulate') ? <Simulation lookup={lookup} value={state.simulation} onChange={simulation=>setState(old=>({...old,simulation}))} onError={failure}/> : <p>{d('selectCompany')}</p> :
+    {!companyPage && (simulation ? authorizedCompany && exact('simulate') ? <Simulation lookup={lookup} value={state.simulation} onChange={simulation=>setState(old=>({...old,simulation}))} onError={failure}/> : <p>{d('selectCompany')}</p> :
       !canList ? <Card className="p-6 text-center text-muted-foreground">{d('selectCompany')}</Card> : <Card className="min-w-0 gap-3 p-4">
         {tableFilter}
         <Table><TableHeader><TableRow>{visibleColumns.map(field=><TableHead key={field} kind={colKind(field)}>{d(field==='isActive'?'status':field)}</TableHead>)}{actions&&<TableHead kind="actions" className="w-28">{t('actions')}</TableHead>}</TableRow></TableHeader>
           <TableBody>{result?.items.map(row=><TableRow key={row.id}>{visibleColumns.map(field=><TableCell key={field} kind={colKind(field)}>{display(row,field)}</TableCell>)}{actions&&<TableCell kind="actions"><div className="flex justify-center gap-1">
-            <RowButton label={`${t('details')} ${recordName(row)}`} icon={<Eye size={16}/>} onClick={()=>setEditor(documentRowEditor(section,row,'read'))}/>
+            <RowButton label={`${t('details')} ${recordName(row)}`} icon={<Eye size={16}/>} disabled={section==='document-company-settings'&&!!state.pending} onClick={()=>{if(section!=='document-company-settings'||!state.pending)setEditor(documentRowEditor(section,row,'read'));}}/>
             {editable&&exact('update')&&<RowButton label={`${t('edit')} ${recordName(row)}`} icon={<Pencil size={16}/>} disabled={!!state.pending} onClick={()=>setEditor(documentRowEditor(section,row,'update'))}/>}
             {editable&&exact('delete')&&<RowButton label={`${t('delete')} ${recordName(row)}`} icon={<Trash2 size={16}/>} disabled={!!state.pending} onClick={()=>setDeleting(row)}/>}
           </div></TableCell>}</TableRow>)}{!result?.items.length&&<TableRow><TableCell colSpan={visibleColumns.length+(actions?1:0)}><div className="sticky left-0 w-[min(100%,calc(100vw-4.5rem))] text-center text-muted-foreground" role="status">{listError||t(result?'empty':'loading')}</div></TableCell></TableRow>}</TableBody></Table>
         {result && <Pager page={state.page} total={result.total} onPage={page=>setState(old=>({...old,page}))}/>}
-      </Card>}
-    {edit && !simulation && canList && (!state.pending || busy) && <DocumentDialog key={`${edit.mode}:${edit.row?.id??'new'}`} lookup={lookup} editor={edit} onChange={setEditor} onClose={()=>setEditor(undefined)} onSave={(draft,assignments)=>void write(edit.mode==='create'?'create':'update',draft,assignments)} canEdit={edit.mode!=='read'&&exact(edit.mode)} canHistory={!!companyId && historyCompany===companyId} busy={busy} error={error} onError={failure}/>}
-    <AlertDialog open={!!deleting} onOpenChange={open=>{if(!open&&!busy)setDeleting(undefined);}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{d('removeTitle')}</AlertDialogTitle><AlertDialogDescription>{d('removeDescription',{name:deleting?recordName(deleting):''})}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><Button type="button" variant="outline" disabled={busy} onClick={()=>setDeleting(undefined)}>{t('cancel')}</Button><Button type="button" variant="destructive" disabled={busy||!!state.pending} onClick={()=>{if(deleting)void write('delete',documentRowEditor(section,deleting,'read'));}}>{t('delete')}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>
+      </Card>)}
+    {edit && !simulation && canList && (!state.pending || busy) && <DocumentEditorView key={`${edit.mode}:${edit.row?.id??'new'}`} lookup={lookup} editor={edit} company={state.company} onChange={setEditor} onClose={()=>setEditor(undefined)} onSave={(draft,assignments)=>write(edit.mode==='create'?'create':'update',draft,assignments)} canEdit={edit.mode!=='read'&&exact(edit.mode)} canHistory={!!companyId && historyCompany===companyId} busy={busy} error={error} onError={failure}/>}
+    {!companyPage && <AlertDialog open={!!deleting} onOpenChange={open=>{if(!open&&!busy)setDeleting(undefined);}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{d('removeTitle')}</AlertDialogTitle><AlertDialogDescription>{d('removeDescription',{name:deleting?recordName(deleting):''})}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><Button type="button" variant="outline" disabled={busy} onClick={()=>setDeleting(undefined)}>{t('cancel')}</Button><Button type="button" variant="destructive" disabled={busy||!!state.pending} onClick={()=>{if(deleting)void write('delete',documentRowEditor(section,deleting,'read'));}}>{t('delete')}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>}
   </div>;
 }
 
@@ -254,16 +375,16 @@ function Pager({page,total,onPage}:{page:number;total:number;onPage:(page:number
   return <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span>{`${total} ${t('records', {count: total})}`}</span><div className="flex items-center gap-2"><Button type="button" variant="outline" size="sm" disabled={page<=1} onClick={()=>onPage(page-1)}>{t('previous')}</Button><span>{page} / {last}</span><Button type="button" variant="outline" size="sm" disabled={page>=last} onClick={()=>onPage(page+1)}>{t('next')}</Button></div></div>;
 }
 
-function DocumentDialog({lookup,editor,onChange,onClose,onSave,canEdit,canHistory,busy,error,onError}: {
-  lookup:LookupContext;editor:DocumentEditor;onChange:(draft:DocumentEditor)=>void;onClose:()=>void;
-  onSave:(draft:DocumentEditor,assignments?:boolean)=>void;canEdit:boolean;canHistory:boolean;busy:boolean;error:string;onError:(e:unknown)=>string;
+function DocumentEditorView({lookup,editor,company,onChange,onClose,onSave,canEdit,canHistory,busy,error,onError}: {
+  lookup:LookupContext;editor:DocumentEditor;company?:DocumentCompany;onChange:(draft:DocumentEditor)=>void;onClose:()=>void;
+  onSave:(draft:DocumentEditor,assignments?:boolean)=>Promise<void>;canEdit:boolean;canHistory:boolean;busy:boolean;error:string;onError:(e:unknown)=>string;
 }) {
   const t=useTranslations('app'),d=useTranslations('documents'),r=useTranslations('resources');
   const {section,companyId,scope}=lookup;
   const [preview,setPreview]=useState<{value?:string;error?:string}>({}), [previewBusy,setPreviewBusy]=useState(false);
   const previewRequest=useRef<AbortController|null>(null);
   const [candidate,setCandidate]=useState<DocumentRef|null>(null);
-  const series=section==='document-series', types=section==='document-types', creating=editor.mode==='create';
+  const series=section==='document-series', types=section==='document-types', companyPage=section==='document-company-settings', creating=editor.mode==='create';
   const row=editor.row, fields=documentFields(section), editDisabled=!canEdit||busy;
   const type=editor.refs.documentTypeId;
   const documentTypeId=type?.id??editor.refs.companyDocumentSettingId?.documentTypeId??(row?.documentTypeId as string|undefined);
@@ -292,21 +413,25 @@ function DocumentDialog({lookup,editor,onChange,onClose,onSave,canEdit,canHistor
     catch(reason){if(!controller.signal.aborted)setPreview({error:onError(reason)});}
     finally{if(!controller.signal.aborted)setPreviewBusy(false);}
   }
-  const items:Array<DocumentEditor['tab']>=series?['general','organizations','preview',...(row&&canHistory?['history' as const]:[])]:['general'];
+  const items:Array<DocumentEditor['tab']>=companyPage?['general','customization']:series?['general','organizations','preview',...(row&&canHistory?['history' as const]:[])]:['general'];
   const tab=items.includes(editor.tab)?editor.tab:'general';
   const formatReady=['code','numberFormat','numberPadding','resetPolicy','startingNumber'].every(field=>editor.values[field]);
   function submit(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!editDisabled && (creating || tab==='general')) onSave(editor);
+    if (!editDisabled && (companyPage || creating || tab==='general')) return onSave(editor);
   }
-  return <Dialog open onOpenChange={open=>{if(!open&&!busy)onClose();}}><DialogContent className="w-[calc(100%-2rem)] sm:max-w-3xl" aria-describedby={undefined}>
-    <DialogHeader><DialogTitle>{t(editor.mode==='create'?'new':editor.mode==='update'?'edit':'details')} · {row?(types&&typeof row.code==='string'&&d.has(row.code)?d(row.code):recordName(row)):r(section)}</DialogTitle></DialogHeader>
-    <form className="grid min-w-0 gap-4" noValidate onSubmit={submit}>
+  const heading=<>{t(editor.mode==='create'?'new':editor.mode==='update'?'edit':'details')} · {row?(types&&typeof row.code==='string'&&d.has(row.code)?d(row.code):recordName(row)):r(section)}</>;
+  const actions=<><Button type="button" variant="outline" disabled={busy} onClick={onClose}>{t(canEdit?'cancel':'close')}</Button>
+    {canEdit&&(companyPage||creating||tab==='general')&&<Button type="submit" disabled={busy}>{t('save')}</Button>}
+    {canEdit&&!creating&&tab==='organizations'&&<Button type="button" disabled={busy||!assignedChanged} onClick={()=>void onSave(editor,true)}>{t('save')}</Button>}</>;
+  const form=<form className="grid min-w-0 gap-4" noValidate onSubmit={submit}>
       {items.length>1&&<div role="tablist" className="flex flex-wrap gap-1 border-b" aria-label={r(section)}>{items.map((item,index)=><Button key={item} type="button" id={`document-tab-${item}`} role="tab" aria-controls={`document-panel-${item}`} aria-selected={tab===item} tabIndex={tab===item?0:-1} variant={tab===item?'secondary':'ghost'} size="sm" disabled={busy}
         onClick={()=>onChange({...editor,tab:item})} onKeyDown={event=>{const target=event.key==='Home'?0:event.key==='End'?items.length-1:event.key==='ArrowRight'?(index+1)%items.length:event.key==='ArrowLeft'?(index+items.length-1)%items.length:-1;if(target>=0){event.preventDefault();document.getElementById(`document-tab-${items[target]}`)?.focus();onChange({...editor,tab:items[target]});}}}>{d(item)}</Button>)}</div>}
       {error&&<Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
       <div id={`document-panel-${tab}`} role={items.length>1?'tabpanel':undefined} aria-labelledby={items.length>1?`document-tab-${tab}`:undefined} className="grid min-w-0 gap-3">
-        {tab==='general' && (types&&row ? <dl className="grid gap-3 sm:grid-cols-2">{[...sections['document-types'],'description','isSystem'].map(field=><div key={field}><dt className="font-medium">{d(field)}</dt><dd>{typeof row[field]==='boolean'?t(row[field]?'enabled':'disabled'):field==='name'&&d.has(String(row.code))?d(String(row.code)):row[field]&&d.has(String(row[field]))&&field!=='code'?d(String(row[field])):String(row[field]??'—')}</dd></div>)}</dl> : <div className="grid min-w-0 gap-3 sm:grid-cols-2">{fields.map(field=>{
+        {tab==='general' && (types&&row ? <dl className="grid gap-3 sm:grid-cols-2">{[...sections['document-types'],'description','isSystem'].map(field=><div key={field}><dt className="font-medium">{d(field)}</dt><dd>{typeof row[field]==='boolean'?t(row[field]?'enabled':'disabled'):field==='name'&&d.has(String(row.code))?d(String(row.code)):row[field]&&d.has(String(row[field]))&&field!=='code'?d(String(row[field])):String(row[field]??'—')}</dd></div>)}</dl> : <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+          {companyPage&&company&&<div className="grid gap-1.5"><Label htmlFor="document-setting-company" required>{d('companyId')}</Label><Input id="document-setting-company" value={[company.code,company.name].filter(Boolean).join(' · ')} disabled/></div>}
+          {fields.map(field=>{
           const id=`document-${field}`, value=String(editor.values[field]??''), kind=refFields[field];
           const identity=isDocumentIdentity(section,field), numberingMode=type?.numberingMode??row?.numberingMode;
           const protocol=editor.values.internalRegistrationEnabled===true;
@@ -314,6 +439,7 @@ function DocumentDialog({lookup,editor,onChange,onClose,onSave,canEdit,canHistor
           if (switches.has(field)) {
             const disabled=editDisabled||field==='internalRegistrationEnabled'&&numberingMode!=='EXTERNAL'||field==='allowManualNumbering'&&!usesSeries;
             return <div className="flex items-center justify-between gap-3 rounded-md border p-3 sm:col-span-2" key={field}><Label htmlFor={id}>{d(field)}</Label><Switch id={id} disabled={disabled} checked={editor.values[field]===true} onCheckedChange={value=>{
+              if (disabled) return;
               if(field==='internalRegistrationEnabled'&&!value) {invalidatePreview();onChange({...editor,values:{...editor.values,internalRegistrationEnabled:false,defaultSeriesId:null,allowManualNumbering:false,numberingTrigger:null},refs:{...editor.refs,defaultSeriesId:null}});}
               else if(field==='internalRegistrationEnabled') {invalidatePreview();onChange({...editor,values:{...editor.values,internalRegistrationEnabled:true,numberingTrigger:'ON_CREATION'}});}
               else setValue(field,value);
@@ -321,7 +447,7 @@ function DocumentDialog({lookup,editor,onChange,onClose,onSave,canEdit,canHistor
           }
           if(kind) return <Reference key={field} lookup={lookup} field={field} kind={kind} value={editor.refs[field]} required={identity}
             disabled={editDisabled||identity&&!creating||field==='defaultSeriesId'&&(!documentTypeId||!usesSeries)} initialize={identity&&creating}
-            documentTypeId={field==='defaultSeriesId'?documentTypeId:undefined} onChange={value=>setReference(field,value)}/>;
+            documentTypeId={field==='defaultSeriesId'?documentTypeId:undefined} onChange={value=>{if(!editDisabled&&(!identity||creating))setReference(field,value);}}/>;
           if(choices[field]) {
             const required=field==='resetPolicy'||field==='numberingTrigger'&&usesSeries;
             return <EnumField key={field} id={id} label={d(field)} value={value} required={required} disabled={editDisabled||!required} options={choices[field]} optionLabel={d} onChange={value=>setValue(field,value)}/>;
@@ -330,6 +456,7 @@ function DocumentDialog({lookup,editor,onChange,onClose,onSave,canEdit,canHistor
           return <div key={field} className={`grid min-w-0 gap-1.5 ${field==='numberFormat'?'sm:col-span-2':''}`}><Label htmlFor={id} required={required}>{d(field)}</Label><Input id={id} type={field.startsWith('valid')?'date':'text'} inputMode={numeric?'numeric':undefined} className={numeric?'text-right':undefined}
             required={required} maxLength={field==='name'?150:field==='code'?50:field==='numberFormat'?255:undefined} value={value} disabled={editDisabled} onChange={event=>setValue(field,event.target.value)}/></div>;
         })}</div>)}
+        {tab==='customization'&&companyPage&&<CustomizationFields lookup={lookup} editor={editor} disabled={editDisabled} onChange={onChange}/>}
         {tab==='organizations' && (contextType==='SALES'||contextType==='PURCHASE' ? <>
           {editor.organizations.length===0&&<p className="text-sm text-muted-foreground">{d('sharedSeries')}</p>}
           {editor.organizations.length>0&&<Table><TableHeader><TableRow><TableHead>{d('name')}</TableHead><TableHead>{d('code')}</TableHead>{canEdit&&<TableHead kind="actions">{t('actions')}</TableHead>}</TableRow></TableHeader><TableBody>{editor.organizations.map(item=><TableRow key={item.id}><TableCell>{item.name||'—'}</TableCell><TableCell>{item.code||'—'}</TableCell>{canEdit&&<TableCell kind="actions"><RowButton label={d('removeOrganization',{name:item.name})} icon={<X size={16}/>} disabled={busy} onClick={()=>onChange({...editor,organizations:editor.organizations.filter(org=>org.id!==item.id)})}/></TableCell>}</TableRow>)}</TableBody></Table>}
@@ -339,10 +466,15 @@ function DocumentDialog({lookup,editor,onChange,onClose,onSave,canEdit,canHistor
           <div className="text-sm text-muted-foreground">{d('formatTokens')}: <code>{'{code} {yyyy} {MM} {seq}'}</code></div>{preview.value&&<p role="status" className="font-mono font-semibold">{preview.value}</p>}{preview.error&&<Alert variant="destructive"><AlertDescription>{preview.error}</AlertDescription></Alert>}</>}
         {tab==='history'&&row&&companyId&&<SeriesHistory key={row.id} scope={scope} companyId={companyId} id={row.id}/>}
       </div>
-      <DialogFooter><Button type="button" variant="outline" disabled={busy} onClick={onClose}>{t(canEdit?'cancel':'close')}</Button>
-        {canEdit&&(creating||tab==='general')&&<Button type="submit" disabled={busy}>{t('save')}</Button>}
-        {canEdit&&!creating&&tab==='organizations'&&<Button type="button" disabled={busy||!assignedChanged} onClick={()=>onSave(editor,true)}>{t('save')}</Button>}</DialogFooter>
-    </form>
+      {companyPage ? canEdit && <div className="flex flex-wrap justify-end gap-2">{actions}</div> : <DialogFooter>{actions}</DialogFooter>}
+    </form>;
+  if(companyPage) return <section data-document-company-settings-editor aria-labelledby="document-company-settings-title" className="grid min-w-0 gap-4">
+    <Button type="button" variant="outline" className="justify-self-start" disabled={busy} onClick={onClose}><ChevronLeft aria-hidden="true"/>{r(section)}</Button>
+    <h1 id="document-company-settings-title" className="break-words text-2xl font-semibold">{heading}</h1>
+    <Card className="min-w-0 p-4">{form}</Card>
+  </section>;
+  return <Dialog open onOpenChange={open=>{if(!open&&!busy)onClose();}}><DialogContent className="w-[calc(100%-2rem)] sm:max-w-3xl" aria-describedby={undefined}>
+    <DialogHeader><DialogTitle>{heading}</DialogTitle></DialogHeader>{form}
   </DialogContent></Dialog>;
 }
 

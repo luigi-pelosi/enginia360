@@ -52,7 +52,13 @@ Il runtime ha USAGE senza CREATE sugli schemi. Può leggere/inserire/aggiornare 
 - Un indirizzo richiede strada, città, CAP testuale e paese; provincia facoltativa. Etichetta, civico e informazioni aggiuntive sono facoltativi. Utilizzi `REGISTERED`, `BILLING`, `SHIPPING`, `CORRESPONDENCE`, anche multipli; al massimo un predefinito per BP/utilizzo.
 - Recapiti `EMAIL`, `PHONE`, `MOBILE`, `PEC`, `WEBSITE`, scopo facoltativo e al massimo un principale per tipologia. PEC anagrafica non equivale a configurazione di fatturazione elettronica.
 
+Anagrafica, rapporti aziendali, documenti, Fiscalità e Pricing condividono la ricerca per codice, denominazione e identificativi fiscali. Nella ricerca IVA il prefisso del paese è facoltativo e spazi, punti e trattini non cambiano la corrispondenza. Il criterio si applica lato server prima di conteggio e paginazione, nel perimetro di tenant, permessi, stato e idoneità della singola funzione. La ricerca per recapiti resta nell'anagrafica; nei documenti la scelta dell'indirizzo resta separata dalla ricerca del soggetto.
+
+Il modale di ricerca avanzata usa gli endpoint di lettura esistenti. I criteri compilati si combinano in AND; codice e denominazione ammettono una corrispondenza parziale, l'identificativo fiscale richiede la corrispondenza esatta dopo normalizzazione. Anagrafica, rapporti aziendali e documenti possono filtrare anche per nazione, CAP e città dello stesso indirizzo. In Fiscalità tipo e paese si riferiscono allo stesso identificativo fiscale. Pricing conserva i soli criteri identificativi e i vincoli aziendali e di direzione. La ricerca avanzata non seleziona implicitamente indirizzi o identificativi fiscali e non modifica i dati.
+
 La geografia riusa cataloghi e controlli delle Sedi, con risorsa `business-partners` e relativi permessi create/update. Nessun provider remoto, stradario o campo `region` nel BP. I suggerimenti aggiornano soltanto l'indirizzo corrente; la compilazione manuale resta disponibile e modificare i cataloghi non riscrive gli indirizzi registrati.
+
+La ricerca avanzata riusa gli stessi controlli per nazioni e città, ma non necessita dei permessi di modifica. I contesti `business-partner-search` e `document-partner-search` ammettono soltanto elenco nazioni e suggerimenti per città e verificano rispettivamente `business-partners.read` e `document-structure.preview`. Una città assente dal catalogo resta ricercabile come testo; la scelta di un suggerimento non imposta il CAP né assegna un indirizzo al documento.
 
 ### Profili fiscali: responsabilità separata
 

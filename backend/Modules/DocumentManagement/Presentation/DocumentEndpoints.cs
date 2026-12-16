@@ -14,11 +14,12 @@ internal static class DocumentEndpoints
 {
     private static readonly string[] ReadSections = [Types, Company, Sales, Purchasing, Series, Sequences, Allocations];
     private static readonly string[] WriteSections = [Company, Sales, Purchasing, Series];
-    private static readonly string[] OptionKinds = ["types", "sites", "sales-organizations", "purchasing-organizations", "series", "company-settings"];
+    private static readonly string[] OptionKinds = ["types", "sites", "sales-organizations", "purchasing-organizations", "series", "company-settings", "currencies"];
 
     public static void Map(WebApplication app)
     {
         var api = app.MapGroup("/api/document");
+        DocumentStructureEndpoints.Map(api);
         api.MapGet("/companies", Companies);
         api.MapGet("/options", Options);
         api.MapPost("/simulate", Preview);
@@ -87,12 +88,15 @@ internal static class DocumentEndpoints
             var result = await DocumentOrganizationDirectory.Search(db, access.Tenant, company, kind, query.Search ?? "", query.Page, query.PageSize, site);
             return Results.Ok(result);
         }
+        if (kind == "currencies")
+            return Results.Ok(await new DocumentStructureDirectory(db, access.Tenant, company)
+                .Options(kind, null, null, query.Search, query.Page, query.PageSize));
         return Results.Ok(await new DocumentAdminStore(db, access.Tenant).Options(section, kind, company, type, site, query.Search, query.Page, query.PageSize));
     }
 
     private static bool AllowsOption(string section, string kind) => section switch
     {
-        Company => kind is "types" or "series",
+        Company => kind is "types" or "series" or "sites" or "currencies",
         Sales => kind is "company-settings" or "sales-organizations" or "series",
         Purchasing => kind is "company-settings" or "purchasing-organizations" or "series",
         Series or Simulation => kind is "types" or "sites" or "sales-organizations" or "purchasing-organizations" or "series",
@@ -141,7 +145,7 @@ internal static class DocumentEndpoints
 
     private static string[] Fields(string section) => section switch
     {
-        Company => ["documentTypeId", "defaultSeriesId", "numberingTrigger", "allowManualNumbering", "internalRegistrationEnabled", "isActive"],
+        Company => ["documentTypeId", "defaultSeriesId", "numberingTrigger", "allowManualNumbering", "internalRegistrationEnabled", "isActive", "customization"],
         Sales => ["companyDocumentSettingId", "salesOrganizationId", "defaultSeriesId", "isActive"],
         Purchasing => ["companyDocumentSettingId", "purchasingOrganizationId", "defaultSeriesId", "isActive"],
         Series => ["documentTypeId", "siteId", "code", "name", "numberFormat", "numberPadding", "resetPolicy", "startingNumber", "incrementBy", "validFrom", "validTo", "isActive", "organizationIds"],
@@ -191,6 +195,12 @@ internal static class DocumentEndpoints
                 fields.Add(("numbering_trigger", input.Choice("numberingTrigger", true, "ON_CREATION", "ON_CONFIRMATION", "ON_ISSUE")));
                 fields.Add(("allow_manual_numbering", input.Boolean("allowManualNumbering")));
                 fields.Add(("internal_registration_enabled", input.Boolean("internalRegistrationEnabled")));
+                if (input.Has("customization"))
+                {
+                    var customization = DocumentCustomization.Decode(input.Value("customization"));
+                    await DocumentCustomizationStore.ValidateReferences(db, tenant, company, customization);
+                    fields.Add(("customization", customization.Encode()));
+                }
             }
             return new(type, context, fields.ToArray());
         }

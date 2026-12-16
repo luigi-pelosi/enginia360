@@ -42,6 +42,7 @@ export function calculationHarness(options:any = {}) {
       return [slots[i], (v:any)=>{const next = typeof v === 'function' ? v(slots[i]) : v;if(!Object.is(next,slots[i])) {slots[i]=next;dirty=true;}}];
     },
     useRef:(v:any)=>{const i=cursor++;return slots[i] ?? (slots[i]={current:v});},
+    useCallback:(fn:unknown)=>fn,
     useEffect:(fn:any,deps:any[])=>{
       const i=cursor++, old=effectSlots[i];
       if(!old || deps.some((v,j)=>!Object.is(v,old.deps[j]))) effects.push(()=>{old?.cleanup?.();effectSlots[i]={deps,cleanup:fn()};});
@@ -76,6 +77,8 @@ export function calculationHarness(options:any = {}) {
     if(name==='@/lib/api' || name==='./api.ts') return {api,ApiError,refreshCsrf:async()=>'csrf'};
     if(name==='@/lib/tax-calculation') return load('../lib/tax-calculation.ts');
     if(name==='@/components/tax-calculation-panel') return load('../components/tax-calculation-panel.tsx');
+    if(name==='@/components/business-partner-search') return {BusinessPartnerSearch:()=>null};
+    if(name==='@/lib/business-partner-search') return require('../lib/business-partner-search.ts');
     if(name.startsWith('@/components/ui/')) return ui;
     return require(name);
   }

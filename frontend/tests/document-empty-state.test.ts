@@ -25,6 +25,7 @@ function render(which: 'list'|'history', data: any, error = '') {
     if (name === 'react') return {...React, useState:(initial:any) => {const i=index++; return [i < values.length ? values[i] : typeof initial === 'function' ? initial() : initial, () => {}]}, useEffect:()=>{}, useRef:(value:any)=>({current:value}), useCallback:(f:any)=>f};
     if (name === 'next-intl') return {useLocale:()=> 'it', useTranslations:()=>Object.assign((key:string)=>key,{has:()=>false})};
     if (name === '@/lib/documents') return documents;
+    if (name === '@/lib/locales') return require('../lib/locales.ts');
     if (name === '@/lib/api') return {ApiError:class extends Error {}, api:()=>{}};
     if (name.startsWith('@/components/')) return ui;
     return require(name);

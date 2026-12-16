@@ -276,7 +276,7 @@ L'installazione esistente ha già ricevuto le evoluzioni BP; non richiede alcuna
 
 Le cinque fasi TaxManagement e gli adeguamenti già pubblicati sono rappresentati direttamente in `taxmanagement.sql` per installazioni nuove. I precedenti frammenti e le migrazioni fiscali sono ritirati dal percorso canonico: non rieseguirli e non usare il consolidato su database popolati. Originali ed evidenze sono conservati privatamente in `/root/.config/enginia360/releases/tax-final-consolidation-20261127/`; questo riordino non richiede SQL sull'installazione esistente. Vedi [baseline TaxManagement](taxmanagement.md#9-baseline-e-fonti-del-contratto).
 
-Lo stato finale di DocumentManagement risiede in `document_foundation.sql`. Gli script già applicati sono nell'[archivio documentale](../database/migrations/archive/document/README.md), con dipendenze e checksum. Non richiedono una nuova applicazione sul database esistente. Vedi [DocumentManagement — Installazione e prove](documentmanagement.md#installazione-e-prove).
+Le definizioni della Foundation documentale risiedono in `document_foundation.sql`. La migrazione additiva `document_structure.sql`, inclusa anche nella baseline, introduce il solo permesso della Fase 2: non crea tabelle operative né grant ai ruoli. Gli script storici sono nell'[archivio documentale](../database/migrations/archive/document/README.md), con dipendenze e checksum. Vedi [DocumentManagement — Installazione e prove](documentmanagement.md#installazione-e-prove).
 
 ## 5. Moduli backend
 

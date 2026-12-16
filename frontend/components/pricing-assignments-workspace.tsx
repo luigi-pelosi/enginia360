@@ -352,7 +352,7 @@ function AssignmentForm({values, resource, action, scope, companies, change, dis
   const path = (kind: Parameters<typeof assignmentOptions>[3]) => assignmentOptions(resource, values.company, values.direction, kind, action);
   const reset = {target: null, partner: null, brand: null, category: null, item: null};
   const remote = (field: 'target' | 'partner' | 'brand' | 'category' | 'item', kind: Parameters<typeof assignmentOptions>[3], label: string, required?: boolean) =>
-    <RemoteChoice key={`${values.company}:${values.direction}:${kind}`} label={t(label)} scope={scope} path={path(kind)} required={required}
+    <RemoteChoice key={`${values.company}:${values.direction}:${kind}`} label={t(label)} scope={scope} path={path(kind)} required={required} advancedPartnerSearch={kind === 'partners' || undefined}
       value={values[field]?.id} selectedLabel={referenceLabel(values[field]) || t('unavailable')} disabled={disabled || !values.company} onChange={row => change({[field]: row})}/>;
   const labelOptions = (ids: readonly string[]) => ids.map(id => ({id, label: t(id)}));
   return <div className="grid min-w-0 gap-3 sm:grid-cols-2">

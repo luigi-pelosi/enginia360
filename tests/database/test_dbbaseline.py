@@ -63,7 +63,7 @@ class BaselineInvariantTests(unittest.TestCase):
             self.assertIn('audit_event_details_check',result.stderr)
 
     def test_permission_catalog_is_not_a_seed_and_current_codes_are_admitted(self):
-        from tests.database.document_baseline import DOCUMENT_PERMISSION_CODES
+        from tests.database.document_baseline import DOCUMENT_PERMISSION_CODES, STRUCTURE_PERMISSION_CODE
         resources=('companies','sites','warehouse-types','warehouses','warehouse-locations',
                    'users','groups','roles','sales-organizations','purchasing-organizations')
         codes=[r+'.'+a for r in resources for a in ('read','create','update','delete')]
@@ -105,9 +105,9 @@ class BaselineInvariantTests(unittest.TestCase):
                   for action in ('read', 'create', 'update', 'delete', 'publish', 'close', 'cancel')]
         codes += ['pricing.determination.'+a for a in ('execute','simulate','trace')]
         codes += ['pricing.calculation.'+a for a in ('execute','simulate','breakdown.read')]
-        codes += DOCUMENT_PERMISSION_CODES
-        self.assertEqual(len(codes), 214)
-        self.assertEqual(len(set(codes)), 214)
+        codes += (*DOCUMENT_PERMISSION_CODES, STRUCTURE_PERMISSION_CODE)
+        self.assertEqual(len(codes), 215)
+        self.assertEqual(len(set(codes)), 215)
         base="BEGIN;INSERT INTO foundation.tenant(id,code,name) VALUES('95000000-0000-0000-0000-000000000001','catalog-proof','Verifica');"
         values=','.join("('95000000-0000-0000-0000-000000000001','"+c+"','Operazione',true)" for c in codes)
         result=sql(base+'INSERT INTO foundation.permission(tenant_id,code,name,is_system) VALUES '+values+';SELECT count(*) FROM foundation.role_permission;ROLLBACK;',role='enginia360_app')

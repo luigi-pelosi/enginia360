@@ -9,7 +9,7 @@ import unittest
 import uuid
 
 from database.sql_source import load_foundation_sql
-from tests.database.document_baseline import DOCUMENT_ARCHIVE, DOCUMENT_PERMISSION_CODES, pre_document_baseline
+from tests.database.document_baseline import DOCUMENT_ARCHIVE, DOCUMENT_PERMISSION_CODES, pre_document_baseline, pre_structure_baseline
 
 ROOT = Path(__file__).resolve().parents[2]
 IMAGE = 'postgres:18.6-alpine3.24@sha256:123b17998ccaf47e53b502e8c6a1e79afd8f579c6f3eec83c563da026f957395'
@@ -39,6 +39,8 @@ class DocumentBaselineSourceTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('DOCUMENT_DB_TESTS') == '1', 'Richiede PostgreSQL Docker isolato')
 class DocumentPhase1Tests(unittest.TestCase):
+    baseline_source = staticmethod(pre_structure_baseline)
+
     @classmethod
     def run_command(cls, args, statement=None):
         return subprocess.run(['docker', *args], input=statement, text=True, capture_output=True, timeout=60)
@@ -85,7 +87,7 @@ class DocumentPhase1Tests(unittest.TestCase):
             raise AssertionError('PostgreSQL non pronto')
         cls.scalar('CREATE ROLE enginia360_app NOLOGIN; CREATE ROLE document_proof_login LOGIN IN ROLE enginia360_app;', 'postgres')
         cls.scalar('CREATE DATABASE fresh;', 'postgres')
-        cls.scalar(load_foundation_sql(), 'fresh')
+        cls.scalar(cls.baseline_source(), 'fresh')
 
     @classmethod
     def sql(cls, statement=None, db='fresh', *, file=None, app=False):
@@ -141,7 +143,8 @@ class DocumentPhase1Tests(unittest.TestCase):
         rows += "SELECT to_jsonb(t) FROM foundation.permission t WHERE code='users.read' ORDER BY 1;"
         original_rows = self.scalar(rows, db)
         self.require_success(self.sql(db=db, file=MIGRATION))
-        self.require_success(self.sql(db='native_fresh', file='/schema/foundation.sql'))
+        root = (ROOT / 'database/foundation.sql').read_text().replace('\\ir document_structure.sql\n', '').replace('\\ir document_company_customization.sql\n', '')
+        self.require_success(self.sql(root.replace('\\ir ', '\\ir /schema/'), 'native_fresh'))
         fresh = self.schema('fresh')
         self.assertEqual(self.schema('native_fresh'), fresh)
         self.assertEqual(self.schema(db), fresh)

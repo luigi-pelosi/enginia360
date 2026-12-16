@@ -25,6 +25,8 @@ import {
   UserRound,
   ArrowRight,
   RefreshCw,
+  FilePlus,
+  FileText,
   Check,
 } from "lucide-react";
 import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
@@ -61,6 +63,8 @@ import { resetPricingItems } from "@/lib/pricing-items";
 import { PaymentsWorkspace } from "@/components/payments-workspace";
 import { TaxManagement, resetTaxRecovery } from "@/components/tax-workspace";
 import { DocumentWorkspace } from "@/components/document-workspace";
+import { DocumentStructureWorkspace, DocumentTypePicker, useDocumentTypeCatalog } from "@/components/document-structure-workspace";
+import { structureKey, structureTypeFromSearch, resetStructureArea, resetStructureDraft, clearUserStructureDrafts } from "@/lib/document-structure";
 import { documentKey, resetDocumentRecovery } from "@/lib/documents";
 import {clearTaxProfileDrafts} from "@/lib/tax-profiles";
 import {CompanyTaxation} from "@/components/company-taxation";
@@ -75,6 +79,7 @@ import { PermissionTree } from "@/components/permission-tree";
 import { PurchasingCoverageEditor, coverageChanged, coverageValid, type CoverageDraft, type CoverageEntry } from "@/components/purchasing-coverage-editor";
 import { RoleCompanyAccess } from "@/components/role-company-access";
 import { api, ApiError, refreshCsrf } from "@/lib/api";
+import { systemLocales } from "@/lib/locales";
 import { passwordValidation } from "@/lib/password";
 import it from "../messages/it.json";
 import en from "../messages/en.json";
@@ -95,6 +100,10 @@ import {
   documentRoutes,
   documentSections,
   documentRouteParents,
+  documentAreas,
+  documentAreaRoutes,
+  documentAreaForRoute,
+  isDocumentArea,
   type DocumentSection,
   pricingRoutes,
   pricingResources,
@@ -116,6 +125,8 @@ import {
 } from "@/lib/model";
 
 const icons: Record<string, typeof Building2> = {
+  sales: FileText,
+  purchases: FileText,
   tenants: Network,
   companies: Building2,
   sites: MapPin,
@@ -134,7 +145,12 @@ const icons: Record<string, typeof Building2> = {
   roles: ShieldCheck,
   permissions: KeyRound,
 };
+const localDocumentRoutes = [...documentRoutes, ...documentAreaRoutes];
+
 function canOpenResource(session: Session, key: string): boolean {
+  if (key === "document-structure") return false;
+  if (isDocumentArea(key)) return canOpenResource(session, documentAreas[key].route);
+  if (documentAreaForRoute(key)) return can(session, "document-structure", "preview");
   if (key === "document-simulation") return can(session, key, "simulate");
   if (key === "documents" || key === "document-commercial-settings") return documentSections.some(section => navigationPath(section).includes(key) && canOpenResource(session, section));
   if (Object.hasOwn(documentRouteParents, key)) return can(session, key, "read");
@@ -152,7 +168,9 @@ function canOpenResource(session: Session, key: string): boolean {
   return can(session, key, "read");
 }
 function firstAuthorizedRoute(session: Session, resources: Resource[]) {
-  return resources.find(resource => canOpenResource(session, resource.key))?.key || (canOpenResource(session, settingsRoute.key) ? settingsRoute.key : "");
+  return resources.find(resource => canOpenResource(session, resource.key))?.key
+    || documentAreaRoutes.find(key => isDocumentArea(key) && canOpenResource(session, key))
+    || (canOpenResource(session, settingsRoute.key) ? settingsRoute.key : "");
 }
 /* workspace-navigation-helpers */
 function workspaceRoute(search: string, allowed: string[], session?: Session, tenant = ""): string {
@@ -258,29 +276,50 @@ function LocaleControl() {
     location.reload();
   }}>
     <SelectTrigger aria-label={t("language")} className="w-28"><SelectValue /></SelectTrigger>
-    <SelectContent><SelectItem value="it">Italiano</SelectItem><SelectItem value="en">English</SelectItem></SelectContent>
+    <SelectContent>{systemLocales.map(({code, label}) => <SelectItem key={code} value={code}>{label}</SelectItem>)}</SelectContent>
   </Select>;
 }
 function WorkspaceNavigation({accessible, active, navigate, session}: {accessible: Pick<Resource, "key">[]; active: string; navigate: (key: string) => void; session: Session}) {
   const t = useTranslations("app"), r = useTranslations("resources");
   const {setOpenMobile} = useSidebar();
-  return <Sidebar>
-    <SidebarHeader className="p-4"><Brand className="h-auto w-full object-contain" /><span className="text-xs text-muted-foreground">{session.isSuperAdmin ? t("platform") : t("workspace")}</span></SidebarHeader>
+  return <Sidebar collapsible="icon">
+    <SidebarHeader className="p-4 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:p-2">
+      <Brand className="h-auto w-full object-contain group-data-[collapsible=icon]:hidden" />
+      <span className="text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">{session.isSuperAdmin ? t("platform") : t("workspace")}</span>
+      <span role="img" aria-label="Enginia360" className="hidden size-8 shrink-0 place-items-center rounded-lg bg-sidebar-primary text-xs font-bold text-sidebar-primary-foreground group-data-[collapsible=icon]:grid">360</span>
+    </SidebarHeader>
     <SidebarContent><nav aria-label={t("menu")}>
       {sections.map(section => {
         const keys = section.keys.filter(key => accessible.some(x => x.key === key));
         return keys.length ? <SidebarGroup key={section.label}>
-          <SidebarGroupLabel>{t(section.label)}</SidebarGroupLabel>
+          <SidebarGroupLabel className="group-data-[collapsible=icon]:hidden">{t(section.label)}</SidebarGroupLabel>
           <SidebarMenu>{keys.map(key => {
             const Icon = icons[key] || Boxes;
             const selected = navigationPath(active)[0] === key;
-            return <SidebarMenuItem key={key}><SidebarMenuButton isActive={selected} aria-current={selected ? "page" : undefined} onClick={() => {navigate(key); setOpenMobile(false)}}><Icon /><span>{r(key)}</span></SidebarMenuButton></SidebarMenuItem>;
+            const label = r(key);
+            return <SidebarMenuItem key={key}><SidebarMenuButton isActive={selected} aria-current={selected ? "page" : undefined} aria-label={label} tooltip={label} onClick={() => {navigate(key); setOpenMobile(false)}}><Icon aria-hidden="true" /><span className="group-data-[collapsible=icon]:hidden">{label}</span></SidebarMenuButton></SidebarMenuItem>;
           })}</SidebarMenu>
         </SidebarGroup> : null;
       })}
     </nav></SidebarContent>
   </Sidebar>;
 }
+function DocumentSidebar({documentKey}: {documentKey: string}) {
+  const {open, setOpen, setOpenMobile} = useSidebar();
+  const previous = useRef<{key: string; wasOpen: boolean} | null>(null);
+  useEffect(() => {
+    if (documentKey && previous.current?.key !== documentKey) {
+      previous.current = {key:documentKey, wasOpen:previous.current?.wasOpen ?? open};
+      setOpen(false);
+      setOpenMobile(false);
+    } else if (!documentKey && previous.current) {
+      setOpen(previous.current.wasOpen);
+      previous.current = null;
+    }
+  }, [documentKey, open, setOpen, setOpenMobile]);
+  return null;
+}
+
 function Notice({ message }: { message: string }) {
   return message ? (
     <Alert variant="destructive" className="mb-4"><AlertDescription>{message}</AlertDescription></Alert>
@@ -294,6 +333,7 @@ export default function Workspace() {
     f = useTranslations("fields"),
     pricingLabels = useTranslations("pricing"),
     err = useTranslations("errors");
+  const documentLabels = useTranslations("documentStructure");
   const [session, setSession] = useState<Session | null>(null),
     [initial, setInitial] = useState(true),
     [busy, setBusy] = useState(false),
@@ -325,6 +365,7 @@ export default function Workspace() {
   const [navigationReady, setNavigationReady] = useState(false);
   const active = session && canOpenResource(session, selectedRoute) ? selectedRoute : "";
   const [listStatus, setListStatus] = useState("ALL");
+  const [documentTypeId, setDocumentTypeId] = useState("");
   const resource = active && session ? resources.find((x) => x.key === active) : undefined;
   const statusFilter = resource?.fields.some(field => field.name === "is_enabled" && field.type === "boolean") ? listStatus : "";
   const restoredNavigation = useRef(false);
@@ -350,6 +391,14 @@ export default function Workspace() {
       `${path}${path.includes("?") ? "&" : "?"}${tenant ? `tenantId=${encodeURIComponent(tenant)}` : ""}`,
     [tenant],
   );
+  const documentArea = documentAreaForRoute(active);
+  const effectiveTenant = session?.isSuperAdmin ? tenant : session?.tenantId || "";
+  const documentContextKey = `${session?.id || ""}:${effectiveTenant}:${active}:${workspaceVersion}`;
+  const documentCatalog = useDocumentTypeCatalog(!session?.mustChangePassword && effectiveTenant ? documentArea : undefined, scope, documentContextKey, translateError);
+  const selectedDocumentType = documentCatalog.catalog?.hasCompany ? documentCatalog.catalog.types.find(type => type.id === documentTypeId) : undefined;
+  const documentTitle = selectedDocumentType ? documentCatalog.typeLabel(selectedDocumentType) : "";
+  const documentEditorKey = selectedDocumentType ? `${documentContextKey}:${selectedDocumentType.id}` : "";
+  const documentTypesHref = `?view=${encodeURIComponent(active)}`;
   const allRows = useCallback(
     async (key: string, status = ""): Promise<Row[]> => {
       let result: Row[] = [];
@@ -409,13 +458,14 @@ export default function Workspace() {
     api<Resource[]>("/resources")
       .then((data) => {
         if (!alive) return;
-        data = [...data.filter(item => item.key !== settingsRoute.key && item.key !== "payments" && item.key !== "pricing-item-groups" && !catalogRoutes.includes(item.key) && !taxRoutes.includes(item.key) && !pricingRoutes.includes(item.key) && !documentRoutes.includes(item.key)).map(item => item.key === "currencies" ? {...item, fields: item.fields.map(field => field.name === "minor_units" ? {...field, type: "integer" as const} : field)} : item), {key: "payments", fields: []}, ...catalogRoutes.map(key => ({key, fields: []})), ...taxRoutes.map(key => ({key, fields: []})), ...pricingRoutes.map(key => ({key, fields: []}))];
+        data = [...data.filter(item => item.key !== settingsRoute.key && item.key !== "payments" && item.key !== "pricing-item-groups" && item.key !== "document-structure" && !catalogRoutes.includes(item.key) && !taxRoutes.includes(item.key) && !pricingRoutes.includes(item.key) && !localDocumentRoutes.includes(item.key)).map(item => item.key === "currencies" ? {...item, fields: item.fields.map(field => field.name === "minor_units" ? {...field, type: "integer" as const} : field)} : item), {key: "payments", fields: []}, ...catalogRoutes.map(key => ({key, fields: []})), ...taxRoutes.map(key => ({key, fields: []})), ...pricingRoutes.map(key => ({key, fields: []}))];
         setResources(data);
-        const allowed = [...data.map(item => item.key), settingsRoute.key, ...Object.keys(partnerSettingsParents), "settings-system", ...documentRoutes].filter(key => canOpenResource(session, key));
+        const allowed = [...data.map(item => item.key), settingsRoute.key, ...Object.keys(partnerSettingsParents), "settings-system", ...localDocumentRoutes].filter(key => canOpenResource(session, key));
         const requested = typeof window === "undefined" ? "" : workspaceRoute(window.location.search, allowed, session, tenant);
         const fallback = firstAuthorizedRoute(session, data);
         if (!restoredNavigation.current && typeof window !== "undefined") {
           const route = requested || fallback;
+          setDocumentTypeId(documentAreaForRoute(requested) ? structureTypeFromSearch(window.location.search) : "");
           try {
             const stored = JSON.parse(sessionStorage.getItem(`workspace:${session.id}:${session.selectedTenantId || session.tenantId || ""}:${route}`) || "null");
             setListStatus(stored?.status === "ACTIVE" || stored?.status === "INACTIVE" ? stored.status : "ALL");
@@ -427,7 +477,7 @@ export default function Workspace() {
           setNavigationReady(true);
         }
         setActive((current) =>
-          ((current === settingsRoute.key || current in partnerSettingsParents || current === "settings-system" || documentRoutes.includes(current)) && canOpenResource(session, current)) || data.some((x) => x.key === current && canOpenResource(session, x.key))
+          allowed.includes(current)
             ? current
             : requested || fallback,
         );
@@ -448,7 +498,7 @@ export default function Workspace() {
   useEffect(() => {
     if (!session || session.mustChangePassword || !active) return;
     if (!canOpenResource(session, active)) {setRows([]); setTotal(0); setLoading(false); return;}
-    if (["settings", "business-partners", "payments", ...catalogRoutes, ...taxRoutes, ...pricingRoutes, ...documentRoutes].includes(active) || (active in partnerSettingsParents || active === "settings-system")) {setRows([]); setTotal(0); setLoading(false); return;}
+    if (["settings", "business-partners", "payments", ...catalogRoutes, ...taxRoutes, ...pricingRoutes, ...localDocumentRoutes].includes(active) || (active in partnerSettingsParents || active === "settings-system")) {setRows([]); setTotal(0); setLoading(false); return;}
     if (session.isSuperAdmin && !["tenants", "countries", "cities", "currencies"].includes(active) && !tenant) {
       setRows([]);
       setTotal(0);
@@ -492,16 +542,19 @@ export default function Workspace() {
     if (!navigationReady || !session) return;
     try {
       if (active) sessionStorage.setItem(`workspace:${session.id}:${tenant}:${active}`, JSON.stringify({search, page, ...(statusFilter ? {status: statusFilter} : {})}));
-      const url = active ? `${window.location.pathname}?view=${encodeURIComponent(active)}` : window.location.pathname;
+      const type = documentAreaForRoute(active) && documentTypeId ? `&documentType=${encodeURIComponent(documentTypeId)}` : "";
+      const url = active ? `${window.location.pathname}?view=${encodeURIComponent(active)}${type}` : window.location.pathname;
       if (window.location.pathname + window.location.search !== url) window.history.replaceState(null, "", url);
     } catch { /* Navigation remains usable when storage or history is blocked. */ }
-  }, [navigationReady, session, tenant, active, search, page, statusFilter]);
+  }, [navigationReady, session, tenant, active, search, page, statusFilter, documentTypeId]);
   useEffect(() => {
     if (!navigationReady || !session) return;
     const onPopState = () => {
       if (editor) clearRecordRecovery(session, tenant, editor.resource.key);
-      const allowed = [...resources.map(item => item.key), settingsRoute.key, ...Object.keys(partnerSettingsParents), "settings-system", ...documentRoutes].filter(key => canOpenResource(session, key));
-      const route = workspaceRoute(window.location.search, allowed, session, tenant) || firstAuthorizedRoute(session, resources);
+      const allowed = [...resources.map(item => item.key), settingsRoute.key, ...Object.keys(partnerSettingsParents), "settings-system", ...localDocumentRoutes].filter(key => canOpenResource(session, key));
+      const requested = workspaceRoute(window.location.search, allowed, session, tenant);
+      const route = requested || firstAuthorizedRoute(session, resources);
+      setDocumentTypeId(documentAreaForRoute(requested) ? structureTypeFromSearch(window.location.search) : "");
       setWorkspaceVersion(current => current + 1);
       setActive(route); setSearch(""); setQuery(""); setPage(1); setNotice(""); setEditor(null); setDeleting(null);
       setListStatus("ALL");
@@ -536,7 +589,7 @@ export default function Workspace() {
     return () => {alive = false; if (recoveryOpened.current === key) recoveryOpened.current = "";};
   }, [navigationReady, session, tenant, active, resource, allRows, translateError]);
   const accessible = useMemo(
-    () => [settingsRoute, ...resources.filter(x => x.key !== settingsRoute.key)].filter((x) => session && canOpenResource(session, x.key)),
+    () => [settingsRoute, ...resources.filter(x => x.key !== settingsRoute.key), ...documentAreaRoutes.filter(isDocumentArea).map(key => ({key}))].filter((x) => session && canOpenResource(session, x.key)),
     [resources, session],
   );
   const refreshSession = useCallback(async () => {
@@ -596,6 +649,7 @@ export default function Workspace() {
       if (session) clearBusinessPartnerRecoveries(session);
       if (session) clearUserProfileRecoveries(session);
       if (session) clearUserPaymentRecoveries(session);
+      if (session) clearUserStructureDrafts(sessionStorage, session.id);
       if (session) try {
         const prefix = pricingPrefix(session.id);
         for (let i = sessionStorage.length - 1; i >= 0; i--) {
@@ -646,7 +700,7 @@ export default function Workspace() {
     if (session && editor) clearRecordRecovery(session, tenant, editor.resource.key);
     if (session && active === "currencies") clearRecordRecovery(session, tenant, active);
     if (session) clearProfileRecovery(session, tenant);
-    if (key !== active && typeof window !== "undefined") {
+    if ((key !== active || documentTypeId) && typeof window !== "undefined") {
       try { window.history.pushState(null, "", `${window.location.pathname}?view=${encodeURIComponent(key)}`); } catch { /* History may be disabled. */ }
     }
     if (key === "companies") {
@@ -669,6 +723,8 @@ export default function Workspace() {
     }
     if (session && (taxRoutes.includes(key) || key === "settings-master-data" || key === "settings")) resetTaxRecovery(session, tenant);
     const effectiveTenant = session.isSuperAdmin ? tenant : session.tenantId || "";
+    const area = isDocumentArea(key) ? key : documentAreaForRoute(key);
+    if (area) resetStructureArea(sessionStorage, session.id, effectiveTenant, area);
     for (const section of documentSections.filter(section => navigationPath(section).includes(key))) resetDocumentRecovery(sessionStorage, documentKey(session.id, effectiveTenant, section));
     if (session) for (const catalogResource of catalogResources.filter(resource => navigationPath(resource).includes(key))) resetCatalogRecovery(session, tenant, catalogResource);
     if (key === "catalog-items" || key === "catalog") {
@@ -678,6 +734,7 @@ export default function Workspace() {
       try {for (let i = sessionStorage.length - 1; i >= 0; i--) {const saved = sessionStorage.key(i); if (saved?.startsWith(prefix) && !saved.endsWith(":pending")) resetCatalog(sessionStorage, saved);}} catch { /* Non rimuovere marcatori di esito incerto. */ }
     }
     setWorkspaceVersion(current => current + 1);
+    setDocumentTypeId("");
     setActive(key);
     setEditor(null);
     setDeleting(null);
@@ -689,6 +746,15 @@ export default function Workspace() {
     setListStatus("ALL");
     setNotice("");
     setError("");
+  }
+  function selectDocumentType(id: string) {
+    const area = documentAreaForRoute(active);
+    if (!session || !area || !tenant || id === documentTypeId) return;
+    const type = id ? `&documentType=${encodeURIComponent(id)}` : "";
+    try {window.history.pushState(null, "", `${window.location.pathname}?view=${encodeURIComponent(active)}${type}`);}
+    catch { /* La selezione resta disponibile nella pagina corrente. */ }
+    if (id) resetStructureDraft(sessionStorage, structureKey(session.id, tenant, area, id));
+    setDocumentTypeId(id);
   }
   async function saved(row: Row, key: string) {
     setEditor(null);
@@ -792,7 +858,7 @@ export default function Workspace() {
         </Card>
       </main>
     );
-  const needTenant = session.isSuperAdmin && !["tenants", "countries", "cities", "settings", "settings-master-data", "settings-business-partners", "settings-system", "currencies", "tax-management", "documents", "document-commercial-settings"].includes(active) && !tenant;
+  const needTenant = session.isSuperAdmin && !isDocumentArea(active) && !["tenants", "countries", "cities", "settings", "settings-master-data", "settings-business-partners", "settings-system", "currencies", "tax-management", "documents", "document-commercial-settings"].includes(active) && !tenant;
   const pageTitle = (key: string) => key === "settings-system" ? t("system") : key === "settings-master-data" ? t("masterData")
     : key === "settings-business-partners" ? r("business-partners")
     : key === "business-partner-numbering" ? t("numbering") : r(key);
@@ -815,6 +881,7 @@ export default function Workspace() {
   const columns = tableFields(resource);
   return (
     <SidebarProvider>
+      <DocumentSidebar documentKey={documentEditorKey}/>
       <a className="skip-link" href="#main">
         {t("workspace")}
       </a>
@@ -824,11 +891,20 @@ export default function Workspace() {
           <div className="topbar-leading">
             <SidebarTrigger aria-label={t("menu")} />
             <Separator orientation="vertical" className="h-4" />
-            <span className="breadcrumb">
+            {documentTitle ? <nav aria-label={documentLabels("documentBreadcrumb")} data-document-breadcrumb className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground sm:gap-2 sm:text-sm">
+              <a href={documentTypesHref} className="shrink-0 rounded-sm underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                onClick={event=>{
+                  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault();
+                  selectDocumentType("");
+                }}>{documentLabels("chooseAnotherType")}</a>
+              <ChevronRight className="size-3 shrink-0" aria-hidden="true"/>
+              <strong className="truncate font-medium text-foreground" aria-current="page">{documentTitle}</strong>
+            </nav> : <span className="breadcrumb">
               {t("workspace")}
               <ChevronRight size={14} />
               <strong>{active ? pageTitle(active) : t("administration")}</strong>
-            </span>
+            </span>}
           </div>
           <div className="topbar-actions">
             <LocaleControl />
@@ -858,7 +934,7 @@ export default function Workspace() {
             </DropdownMenu.Root>
           </div>
         </header>
-        {session.isSuperAdmin && (
+        {session.isSuperAdmin && !documentEditorKey && (
           <div className="tenant-bar">
             <Building2 size={17} />
             <Label htmlFor="tenant-select">{t("tenant")}</Label>
@@ -868,6 +944,7 @@ export default function Workspace() {
               setProfileOpen(false);
               setEditor(null);
               setTenant(value === "__none__" ? "" : value);
+              setDocumentTypeId("");
               setPage(1); setSearch(""); setQuery(""); setNotice("");
               setListStatus("ALL");
             }}>
@@ -890,7 +967,7 @@ export default function Workspace() {
             </Button>
           </div>
         )}
-        <section id="main" className="workspace" tabIndex={-1}>
+        <section id="main" className={documentArea ? "workspace flex min-w-0 flex-col gap-4 space-y-0" : "workspace"} tabIndex={-1}>
           {((needTenant && pricingResources.includes(active)) || active === "pricing-assignments") && <Button variant="outline" className="mb-4" onClick={() => navigate(routeParents[active])}><ChevronLeft size={16}/>{r(routeParents[active])}</Button>}
           {taxRoutes.includes(active) && <Button variant="outline" className="mb-4" onClick={()=>navigate(active === "tax-management" ? "settings-master-data" : "tax-management")}><ChevronLeft size={16}/>{pageTitle(active === "tax-management" ? "settings-master-data" : "tax-management")}</Button>}
           {Object.hasOwn(documentRouteParents, active) && <Button type="button" variant="outline" className="mb-4" onClick={() => navigate(documentRouteParents[active])}><ChevronLeft size={16}/>{pageTitle(documentRouteParents[active])}</Button>}
@@ -899,7 +976,7 @@ export default function Workspace() {
           {active === "settings-system" && <Button variant="outline" className="mb-4" onClick={() => navigate("settings")}>{t("backToSettings")}</Button>}
           {settingsCatalogs.includes(active) && <Button variant="outline" className="mb-4" onClick={() => navigate("settings-system")}>{t("backToSystem")}</Button>}
           {active in partnerSettingsParents && <Button variant="outline" className="mb-4" onClick={() => navigate(partnerSettingsParents[active])}>{t(active === "business-partner-numbering" ? "backToBusinessPartners" : active === "settings-business-partners" ? "backToMasterData" : "backToSettings")}</Button>}
-          {!showPartnerWorkspace && !(pricingResources.includes(active) && !needTenant && canOpenResource(session, active)) && !(taxRoutes.includes(active) && !needTenant && canOpenResource(session,active)) && !(documentSections.includes(active as DocumentSection) && !needTenant) && !(catalogResources.includes(active) && !needTenant && canOpenResource(session,active)) && !(active === "payments" && !needTenant && canOpenResource(session, active)) && <div className="page-heading">
+          {documentTitle ? <div className="page-heading"><h1>{documentTitle}</h1></div> : !showPartnerWorkspace && !(pricingResources.includes(active) && !needTenant && canOpenResource(session, active)) && !(taxRoutes.includes(active) && !needTenant && canOpenResource(session,active)) && !(documentSections.includes(active as DocumentSection) && !needTenant) && !(catalogResources.includes(active) && !needTenant && canOpenResource(session,active)) && !(active === "payments" && !needTenant && canOpenResource(session, active)) && <div className="page-heading">
             {heading}
             {resource && !["settings", "business-partners", "business-partner-numbering", "payments", ...catalogRoutes, ...taxRoutes, ...pricingRoutes].includes(active) && !resource.readOnly && !needTenant && can(session, active, "create") && (
               <Button onClick={() => setEditor({ resource, row: null })}>
@@ -940,6 +1017,16 @@ export default function Workspace() {
             </Card>
           ) : active === "documents" || active === "document-commercial-settings" ? (
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{documentTiles}</div>
+          ) : isDocumentArea(active) && canOpenResource(session, active) ? (
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              <button type="button" className="rounded-xl border bg-card p-6 text-left hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => navigate(documentAreas[active].route)}>
+                <FilePlus aria-hidden="true" className="mb-4 size-8 text-primary"/><h2 className="text-lg font-semibold">{r(documentAreas[active].route)}</h2>
+              </button>
+            </div>
+          ) : documentArea && canOpenResource(session, active) ? (
+            selectedDocumentType ? <DocumentStructureWorkspace key={documentEditorKey} area={documentArea} session={session} tenant={effectiveTenant}
+              scope={scope} onError={translateError} documentType={selectedDocumentType}/> :
+              <DocumentTypePicker {...documentCatalog} onSelect={selectDocumentType}/>
           ) : documentSections.includes(active as DocumentSection) ? (
             <DocumentWorkspace key={`${session.id}:${tenant}:${active}:${workspaceVersion}`} section={active as DocumentSection} session={session} tenant={session.isSuperAdmin ? tenant : session.tenantId || ""} scope={scope} onError={translateError} heading={heading}/>
           ) : (active === "pricing" || active === "pricing-assignments") && canOpenResource(session, active) ? (
@@ -1155,14 +1242,14 @@ export default function Workspace() {
             </Card>
           ) : null}
         </section>
-        <footer className="app-footer">
+        {!documentEditorKey && <footer className="app-footer">
           <span>Enginia360</span>
           <span>
             {tenant
               ? rowLabel(tenants.find((x) => x.id === tenant) || { id: tenant })
               : session.displayName}
           </span>
-        </footer>
+        </footer>}
       </SidebarInset>
       {editor && (
         <RecordEditor

@@ -12,12 +12,12 @@ public sealed record DocumentContext(Guid OrganizationId, Guid CompanyId, Guid D
 public static class DocumentContextValidator
 {
     // Il chiamante verifica i propri permessi prima di usare questo contratto strutturale.
-    public static async Task<DocumentType> Validate(AppDb db, DocumentContext context)
+    public static async Task<DocumentType> Validate(AppDb db, DocumentContext context, DocumentDomain? domain = null)
     {
         ValidateShape(context);
         if (!await DocumentOrganizationDirectory.IsCompanyEligible(db, context.OrganizationId, context.CompanyId))
             throw new ApiException(400, "document_company_ineligible", "companyId");
-        var type = await DocumentResolverStore.FindType(db, context.DocumentTypeId);
+        var type = await DocumentResolverStore.FindType(db, context.DocumentTypeId, domain);
         if (type is not { IsActive: true }) throw new ApiException(400, "document_type_ineligible", "documentTypeId");
         ValidateCommercialShape(type.CommercialContextType, context.SalesOrganizationId, context.PurchasingOrganizationId);
         if (context.SiteId is Guid site && !await DocumentOrganizationDirectory.IsEligible(db, context.OrganizationId,

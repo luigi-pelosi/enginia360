@@ -1,16 +1,26 @@
 import {ApiError, api} from './api.ts';
+import {isSystemLocale} from './locales.ts';
 import {can, type DocumentSection, type Session} from './model.ts';
+import {customizableDocumentFields, partyRoles, type CompanyDocumentCustomization, type CompanyDocumentProfile, type CustomizableDocumentField, type DocumentFieldMode} from './document-structure.ts';
+
+export {customizableDocumentFields as documentCustomizationFields, documentFieldModes as documentCustomizationModes, partyRoles as documentRequiredPartyRoles} from './document-structure.ts';
 
 export type DocumentRef = {id: string; name: string; code?: string | null; documentTypeId?: string; siteId?: string | null; commercialContextType?: string; numberingMode?: string};
 export type DocumentCompany = DocumentRef & {permissions: string[]};
-export type DocumentRow = {id: string; version?: number; organizationOptions?: DocumentRef[]; [key: string]: unknown};
+export type DocumentRow = Partial<CompanyDocumentProfile> & {id: string; version?: number; organizationOptions?: DocumentRef[]; [key: string]: unknown};
 export type DocumentPage<T> = {items: T[]; total: number; page?: number; pageSize?: number};
 export type DocumentScope = (path: string) => string;
-export type OptionKind = 'types' | 'sites' | 'sales-organizations' | 'purchasing-organizations' | 'series' | 'company-settings';
+export type OptionKind = 'types' | 'sites' | 'sales-organizations' | 'purchasing-organizations' | 'series' | 'company-settings' | 'currencies';
 export type DocumentAction = 'create' | 'update' | 'delete';
 export type DocumentView = Exclude<DocumentSection, 'document-simulation'>;
 export type DocumentCommand = {path: string; method: 'POST' | 'PUT' | 'DELETE'; body?: Record<string, unknown>};
-export type DocumentEditor = {mode: 'create' | 'update' | 'read'; row: DocumentRow | null; values: Record<string, unknown>; refs: Record<string, DocumentRef | null>; organizations: DocumentRef[]; tab: 'general' | 'organizations' | 'preview' | 'history'; previewDate?: string};
+export type DocumentCustomizationField = CustomizableDocumentField;
+export type DocumentCustomizationRule = {mode: DocumentFieldMode; defaultValue?: string};
+export type DocumentCustomization = CompanyDocumentCustomization;
+type DocumentCustomizationReferences = Partial<Record<'siteId' | 'currencyCode', DocumentRef | null>>;
+export type DocumentEditor = {mode: 'create' | 'update' | 'read'; row: DocumentRow | null; values: Record<string, unknown>; refs: Record<string, DocumentRef | null>; organizations: DocumentRef[];
+  tab: 'general' | 'organizations' | 'preview' | 'history' | 'customization'; previewDate?: string;
+  customization?: DocumentCustomization; customizationReferences?: DocumentCustomizationReferences};
 export type SimulationDraft = {type?: DocumentRef; sales?: DocumentRef; purchasing?: DocumentRef; site?: DocumentRef; series?: DocumentRef; date: string; role: string};
 export type DocumentState = {company?: DocumentCompany; search: string; status: string; page: number; expanded: boolean; series?: DocumentRef; editor?: DocumentEditor; simulation?: SimulationDraft; pending?: {companyId: string; command: DocumentCommand; action: DocumentAction; row?: DocumentRow | null; accepted?: DocumentRow; assignments?: boolean};};
 export const documentPageSize = 25;
@@ -55,10 +65,11 @@ export async function freshCompany(scope: DocumentScope, section: DocumentSectio
   }
 }
 export async function requireDocumentAuthority(session: Session, tenant: string, scope: DocumentScope, section: DocumentSection, company: DocumentCompany, action: string, signal?: AbortSignal) {
+  const actions = section === 'document-company-settings' && action !== 'read' ? [action, 'read'] : [action];
   const fresh = await api<Session>(scope('/session'), 'GET', undefined, {signal});
-  if (fresh.id !== session.id || fresh.isSuperAdmin !== session.isSuperAdmin || fresh.mustChangePassword || (!fresh.isSuperAdmin && fresh.tenantId !== tenant) || !can(fresh, section, action)) throw new ApiError('forbidden', 403);
+  if (fresh.id !== session.id || fresh.isSuperAdmin !== session.isSuperAdmin || fresh.mustChangePassword || (!fresh.isSuperAdmin && fresh.tenantId !== tenant) || !actions.every(required => can(fresh, section, required))) throw new ApiError('forbidden', 403);
   const authority = await freshCompany(scope, section, company, signal);
-  if (!documentCan(fresh, authority, section, action)) throw new ApiError('forbidden', 403);
+  if (!actions.every(required => documentCan(fresh, authority, section, required))) throw new ApiError('forbidden', 403);
 }
 
 const identityFields: Record<string, string[]> = {
@@ -83,11 +94,44 @@ function valuesFor(fields: string[], values: Record<string, unknown>) {
 }
 export function documentFields(section: DocumentSection) {return [...(identityFields[section] ?? []), ...(mutableFields[section] ?? [])];}
 export function isDocumentIdentity(section: DocumentSection, field: string) {return (identityFields[section] ?? []).includes(field);}
+
+export function normalizeDocumentCustomization(value?: DocumentCustomization | null): DocumentCustomization {
+  const fields: NonNullable<DocumentCustomization['fields']> = {};
+  for (const field of customizableDocumentFields) {
+    const rule = value?.fields?.[field];
+    if (!rule) continue;
+    const text = rule.mode !== 'HIDDEN' && field !== 'externalDocumentNumber' ? rule.defaultValue?.trim() : undefined;
+    const defaultValue = field === 'languageCode' && !isSystemLocale(text) ? undefined : text;
+    if (rule.mode !== 'OPTIONAL' || defaultValue) fields[field] = {mode: rule.mode, ...(defaultValue ? {defaultValue} : {})};
+  }
+  const roles = partyRoles.filter(role => value?.requiredPartyRoles?.includes(role));
+  return {...(Object.keys(fields).length ? {fields} : {}), ...(roles.length ? {requiredPartyRoles: roles} : {})};
+}
+
+export function sameDocumentCustomization(a?: DocumentCustomization | null, b?: DocumentCustomization | null) {
+  return JSON.stringify(normalizeDocumentCustomization(a)) === JSON.stringify(normalizeDocumentCustomization(b));
+}
+
+const customizationTextLimits: Partial<Record<DocumentCustomizationField, number>> = {
+  externalReference: 255, publicNotes: 16_000, internalNotes: 16_000,
+};
+
+export function invalidDocumentCustomization(value?: DocumentCustomization) {
+  return customizableDocumentFields.find(field => {
+    const rule = value?.fields?.[field], limit = customizationTextLimits[field];
+    const text = rule?.mode !== 'HIDDEN' ? rule?.defaultValue?.trim() : undefined;
+    return !!(limit && text && (text.includes('\0') || [...text].length > limit));
+  });
+}
+
 export function documentCommand(section: DocumentView, companyId: string, editor: DocumentEditor, action: DocumentAction, assignments = false): DocumentCommand {
   const row = editor.row;
   if (action === 'delete' && row) return {method: 'DELETE', path: documentPath(`${section}/${encodeURIComponent(row.id)}`, {companyId, expectedVersion: row.version})};
   if (assignments && row) return {method: 'PUT', path: documentPath(`${section}/${encodeURIComponent(row.id)}/organizations`, {companyId}), body: {expectedVersion: row.version, organizationIds: editor.organizations.map(item => item.id)}};
   const body = valuesFor(documentFields(section), editor.values);
+  if (section === 'document-company-settings' && editor.customization !== undefined && !sameDocumentCustomization(editor.customization, row?.customization)) {
+    body.customization = normalizeDocumentCustomization(editor.customization);
+  }
   if (action === 'create') return {method: 'POST', path: documentPath(section), body: {companyId, ...body, ...(section === 'document-series' ? {organizationIds: editor.organizations.map(item => item.id)} : {})}};
   if (action !== 'update' || !row) throw new Error('Invalid document command');
   return {method: 'PUT', path: documentPath(`${section}/${encodeURIComponent(row.id)}`, {companyId}), body: {companyId, ...body, expectedVersion: row.version}};

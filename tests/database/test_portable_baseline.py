@@ -25,7 +25,8 @@ class PortableBaselineTests(unittest.TestCase):
         directives = [line for line in (ROOT/'database/foundation.sql').read_text().splitlines() if line.startswith('\\ir ')]
         self.assertEqual(directives, [r'\ir masterdata_business_partner.sql', r'\ir masterdata_payments.sql',
                                       r'\ir masterdata_catalog.sql', r'\ir seeds/countries.sql',
-                                      r'\ir taxmanagement.sql', r'\ir pricing.sql', r'\ir document_foundation.sql'])
+                                      r'\ir taxmanagement.sql', r'\ir pricing.sql', r'\ir document_foundation.sql', r'\ir document_structure.sql',
+                                      r'\ir document_company_customization.sql'])
 
     def test_masterdata_owns_current_domain_tables(self):
         source = load_foundation_sql()

@@ -165,7 +165,7 @@ export function PricingSimulator({session, tenant, scope, heading, parentBack, o
               const row = currencies?.data?.find(option => option.id === id);
               if (row) change({currency: selectOption(row)});
             }}/>
-          {context ? <RemoteChoice key={`${company?.id}:${draft.direction}:partner`} label={t('business_partner_id')} path={lookup('partners', context)} scope={scope} value={draft.partner?.id} selectedLabel={referenceLabel(draft.partner)} onChange={row => change({partner: row ? selectOption(row) : null})} required/> :
+          {context ? <RemoteChoice key={`${company?.id}:${draft.direction}:partner`} label={t('business_partner_id')} path={lookup('partners', context)} scope={scope} value={draft.partner?.id} selectedLabel={referenceLabel(draft.partner)} onChange={row => change({partner: row ? selectOption(row) : null})} required advancedPartnerSearch/> :
             <Choice label={t('business_partner_id')} value="" options={[]} disabled required onChange={() => {}}/>}
           {context ? <RemoteChoice key={`${company?.id}:${draft.direction}:item`} label={t('item_id')} path={lookup('items', context)} scope={scope} value={draft.item?.id} selectedLabel={referenceLabel(draft.item)} onChange={row => change({item: row ? selectOption(row) : null})} required/> :
             <Choice label={t('item_id')} value="" options={[]} disabled required onChange={() => {}}/>}

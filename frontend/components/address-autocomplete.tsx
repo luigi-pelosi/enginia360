@@ -1,6 +1,7 @@
 "use client";
 import {useEffect, useRef, useState} from "react";
 import {useLocale, useTranslations} from "next-intl";
+import {Popover} from "radix-ui";
 import {Input} from "@/components/ui/input";
 import {api} from "@/lib/api";
 
@@ -35,6 +36,7 @@ export function AddressAutocomplete({id, field, value, context, scope, disabled,
   const [items, setItems] = useState<AddressSuggestion[]>([]), [focused, setFocused] = useState(false),
     [active, setActive] = useState(-1), [error, setError] = useState(false), [open, setOpen] = useState(true);
   const generation = useRef(0), controller = useRef<AbortController | null>(null), selected = useRef<string | null>(null);
+  const anchor = useRef<HTMLDivElement>(null), list = useRef<HTMLUListElement>(null);
   const listId = `${id}-suggestions`;
   const country = String(context.country_code ?? ""), city = String(context.city ?? ""), province = String(context.province ?? "");
   useEffect(() => {
@@ -58,34 +60,47 @@ export function AddressAutocomplete({id, field, value, context, scope, disabled,
     return () => {clearTimeout(timer); abort.abort();};
   }, [value, field, country, city, province, locale, scope, focused, disabled, open]);
   const visible = focused && open && !disabled && items.length > 0;
+  useEffect(() => {
+    if (visible && active >= 0) list.current?.children[active]?.scrollIntoView({block: "nearest"});
+  }, [visible, active]);
+  function closeSuggestions() {
+    setOpen(false);
+    generation.current++;
+    controller.current?.abort();
+  }
   function choose(item: AddressSuggestion) {
     if (disabled) return;
     generation.current++; controller.current?.abort();
     selected.current = field === "postal_code" ? item.postalCode ?? "" : item[field] ?? "";
     setOpen(false); setItems([]); setActive(-1); onSelect(item);
   }
-  return <div className="relative" onBlur={e => {if (!e.currentTarget.contains(e.relatedTarget)) {setFocused(false); generation.current++; controller.current?.abort();}}}>
-    <Input id={id} value={value} disabled={disabled} required={required} maxLength={maxLength} autoComplete="off"
-      role="combobox" aria-autocomplete="list" aria-expanded={visible} aria-controls={visible ? listId : undefined}
-      aria-activedescendant={visible && active >= 0 ? `${listId}-${active}` : undefined} aria-invalid={invalid}
-      aria-describedby={[describedBy, error && focused ? `${id}-lookup-error` : undefined].filter(Boolean).join(" ") || undefined}
-      onFocus={() => {if (!disabled) {setFocused(true); setOpen(true);}}}
-      onChange={e => {if (disabled) return; generation.current++; controller.current?.abort(); selected.current = null; setOpen(true); setItems([]); onChange(e.target.value);}}
-      onKeyDown={e => {
-        if (disabled) return;
-        if (e.key === "Escape") {e.preventDefault(); e.stopPropagation(); setOpen(false); generation.current++; controller.current?.abort();}
-        if ((e.key === "ArrowDown" || e.key === "ArrowUp") && items.length) {
-          e.preventDefault(); setOpen(true); setActive(old => old < 0 ? (e.key === "ArrowDown" ? 0 : items.length - 1) : (old + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length);
-        }
-        if (e.key === "Enter" && visible && active >= 0) {e.preventDefault(); choose(items[active]);}
-      }} />
-    {visible && <div className="absolute z-50 mt-1 w-full rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
-      <ul id={listId} role="listbox" aria-label={t("addressSuggestions")}>
+  return <Popover.Root open={visible} onOpenChange={next => {if (!next) closeSuggestions();}}>
+    <Popover.Anchor ref={anchor} className="relative" onBlur={e => {if (!e.currentTarget.contains(e.relatedTarget)) {setFocused(false); generation.current++; controller.current?.abort();}}}>
+      <Input id={id} value={value} disabled={disabled} required={required} maxLength={maxLength} autoComplete="off"
+        role="combobox" aria-autocomplete="list" aria-expanded={visible} aria-controls={visible ? listId : undefined}
+        aria-activedescendant={visible && active >= 0 ? `${listId}-${active}` : undefined} aria-invalid={invalid}
+        aria-describedby={[describedBy, error && focused ? `${id}-lookup-error` : undefined].filter(Boolean).join(" ") || undefined}
+        onFocus={() => {if (!disabled) {setFocused(true); setOpen(true);}}}
+        onChange={e => {if (disabled) return; generation.current++; controller.current?.abort(); selected.current = null; setOpen(true); setItems([]); onChange(e.target.value);}}
+        onKeyDown={e => {
+          if (disabled) return;
+          if ((e.key === "ArrowDown" || e.key === "ArrowUp") && items.length) {
+            e.preventDefault(); setOpen(true); setActive(old => old < 0 ? (e.key === "ArrowDown" ? 0 : items.length - 1) : (old + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length);
+          }
+          if (e.key === "Enter" && visible && active >= 0) {e.preventDefault(); choose(items[active]);}
+        }} />
+      {error && focused && <p id={`${id}-lookup-error`} role="status" className="absolute top-full right-0 left-0 z-50 mt-1 rounded-md border bg-popover p-2 text-sm text-popover-foreground shadow-md">{t("addressUnavailable")}</p>}
+    </Popover.Anchor>
+    {visible && <Popover.Portal><Popover.Content role="presentation" align="start" sideOffset={4} collisionPadding={8} hideWhenDetached
+      className="z-50 w-[var(--radix-popover-trigger-width)] rounded-md border bg-popover text-popover-foreground shadow-md"
+      onOpenAutoFocus={event => event.preventDefault()} onCloseAutoFocus={event => event.preventDefault()}
+      onInteractOutside={event => {if (event.target instanceof Node && anchor.current?.contains(event.target)) event.preventDefault();}}>
+      <ul ref={list} id={listId} role="listbox" aria-label={t("addressSuggestions")}
+        className="max-h-[calc(var(--radix-popover-content-available-height)-2px)] overflow-y-auto overscroll-contain p-1">
         {items.map((item, index) => <li key={index} id={`${listId}-${index}`} role="option" aria-selected={active === index}
           className={`cursor-pointer rounded-sm px-2 py-2 text-sm ${active === index ? "bg-accent" : ""}`}
           onMouseDown={e => e.preventDefault()} onMouseEnter={() => setActive(index)} onClick={() => choose(item)}>{item.label}</li>)}
       </ul>
-    </div>}
-    {error && focused && <p id={`${id}-lookup-error`} role="status" className="absolute top-full right-0 left-0 z-50 mt-1 rounded-md border bg-popover p-2 text-sm text-popover-foreground shadow-md">{t("addressUnavailable")}</p>}
-  </div>;
+    </Popover.Content></Popover.Portal>}
+  </Popover.Root>;
 }

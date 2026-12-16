@@ -226,6 +226,8 @@ test('the workspace scopes server lookups, renders gated trace and sends one sim
   assert.ok(ui.paths.includes('/pricing/determination/lookups?kind=companies&companyId=company&page=1&pageSize=1'));
   assert.ok(ui.paths.includes('/pricing/determination/lookups?kind=units&companyId=company&direction=SALE&itemId=item&page=1&pageSize=25'));
   assert.equal(find(tree, n => n.type?.name === 'RemoteChoice' && n.props.label === 'Business partner').props.path, '/pricing/determination/lookups?kind=partners&companyId=company&direction=SALE');
+  assert.equal(find(tree, n => n.type?.name === 'RemoteChoice' && n.props.label === 'Business partner').props.advancedPartnerSearch, true);
+  assert.equal(find(tree, n => n.type?.name === 'RemoteChoice' && n.props.path.includes('kind=items')).props.advancedPartnerSearch, undefined);
   submit(tree); submit(tree);
   await tick();
   assert.deepEqual(ui.calls.map(c => [c.method, c.path]), [['GET','/session'], ['GET','/pricing/determination/lookups?kind=companies&companyId=company&page=1&pageSize=1&tenantId=t'], ['POST','/pricing/determination/simulate?tenantId=t']]);

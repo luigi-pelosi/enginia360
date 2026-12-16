@@ -70,7 +70,7 @@ class SiteAddressesBrowserTests(unittest.TestCase):
         self.assertEqual(found.value.status,200)
         self.assertEqual(found.value.json()['attribution'],'')
         items=found.value.json()['items'];choice=next(item for item in items if item['city']=='Capua' and item['countryCode']=='IT')
-        dialog.get_by_role('option',name=choice['label'],exact=True).click()
+        self.page.get_by_role('listbox').get_by_role('option',name=choice['label'],exact=True).click()
         expect(dialog.locator('#field-city')).to_have_value('Capua')
         expect(dialog.locator('#field-province')).to_have_value('CE')
         expect(dialog.locator('#field-country_code')).to_contain_text('Italia')
@@ -91,7 +91,7 @@ class SiteAddressesBrowserTests(unittest.TestCase):
         expect(dialog.locator('#field-tax_code')).to_have_count(0)
         with self.page.expect_response(lambda r:urlsplit(r.url).path=='/api/addresses/autocomplete') as found:dialog.locator('#field-city').fill('Capua')
         choice=next(item for item in found.value.json()['items'] if item['countryCode']=='IT')
-        dialog.get_by_role('option',name=choice['label'],exact=True).click()
+        self.page.get_by_role('listbox').get_by_role('option',name=choice['label'],exact=True).click()
         dialog.get_by_role('button',name='Annulla',exact=True).click();self.assertEqual(self.mutations,[])
         self.assertEqual(sql(f"SELECT count(*) FROM foundation.site WHERE tenant_id='{self.case.tenant['id']}'").stdout.strip(),'0')
         # Guasto HTTP simulato del solo endpoint locale, senza configurazioni esterne.

@@ -23,6 +23,10 @@ export function CommandList({className, ...props}: ComponentProps<typeof Command
   return <CommandPrimitive.List className={cn('max-h-40 overflow-y-auto overflow-x-hidden', className)} {...props}/>;
 }
 
+export function CommandGroup({className, ...props}: ComponentProps<typeof CommandPrimitive.Group>) {
+  return <CommandPrimitive.Group className={cn('min-w-0 [&_[cmdk-group-heading]]:break-words [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-item]]:pl-4', className)} {...props}/>;
+}
+
 export function CommandItem({className, ...props}: ComponentProps<typeof CommandPrimitive.Item>) {
   return <CommandPrimitive.Item className={cn('flex cursor-default select-none items-center gap-2 break-words rounded-sm px-2 py-1.5 text-sm outline-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground', className)} {...props}/>;
 }

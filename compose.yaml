@@ -37,6 +37,8 @@ services:
     restart: unless-stopped
     env_file:
       - /root/.config/enginia360/backend.env
+      - path: /root/.config/enginia360/backend-origin.conf
+        required: false
     depends_on:
       database:
         condition: service_healthy

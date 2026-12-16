@@ -84,6 +84,6 @@ test('aborted stale responses cannot replace current suggestions; Escape/blur ca
  assert.ok(find(tree,n=>n.props?.role==='option'&&n.props.children==='New street'));
  pending[0].resolve({ok:true,json:async()=>({items:[{...item,label:'Stale street'}]})});await first;tree=d.render(props);
  assert.equal(find(tree,n=>n.props?.role==='option'&&n.props.children==='Stale street'),undefined);
- find(tree,n=>n.props?.role==='combobox').props.onKeyDown(keyEvent('Escape'));tree=d.render(props);assert.equal(find(tree,n=>n.props?.role==='listbox'),undefined);
- tree.props.onBlur({currentTarget:{contains:()=>false},relatedTarget:null});d.render(props);assert.equal(d.timers.size,0);d.unmount();
+ tree.props.onOpenChange(false);tree=d.render(props);assert.equal(find(tree,n=>n.props?.role==='listbox'),undefined);
+ find(tree,n=>typeof n.props?.onBlur==='function').props.onBlur({currentTarget:{contains:()=>false},relatedTarget:null});d.render(props);assert.equal(d.timers.size,0);d.unmount();
 });

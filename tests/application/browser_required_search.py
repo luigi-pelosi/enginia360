@@ -128,7 +128,7 @@ class RequiredSearchBrowserTests(unittest.TestCase):
         self.login();dialog=self.new_site()
         with self.page.expect_response(lambda r:urlsplit(r.url).path=='/api/addresses/autocomplete' and 'field=city' in r.url) as found:dialog.locator('#field-city').fill('Alghero')
         self.assertEqual(found.value.status,200);self.assertEqual(found.value.json()['attribution'],'');item=next(i for i in found.value.json()['items'] if i['city']=='Alghero' and i['countryCode']=='IT')
-        dialog.get_by_role('option',name=item['label'],exact=True).click();expect(dialog.locator('#field-country_code')).to_contain_text('Italia');expect(dialog.locator('#field-province')).to_have_value('SS')
+        self.page.get_by_role('listbox').get_by_role('option',name=item['label'],exact=True).click();expect(dialog.locator('#field-country_code')).to_contain_text('Italia');expect(dialog.locator('#field-province')).to_have_value('SS')
         expect(dialog.locator('#field-postal_code')).to_have_value('07041');expect(dialog.locator('#field-region')).to_have_value('Sardegna')
         self.assertEqual(self.mutations,[])
         expect(dialog.locator('#field-address')).to_have_value('');expect(dialog.get_by_role('button',name='Salva',exact=True)).to_be_disabled()

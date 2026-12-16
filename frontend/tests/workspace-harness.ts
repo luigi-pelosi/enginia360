@@ -13,6 +13,7 @@ import * as tax from "../lib/tax.ts";
 import * as taxProfiles from "../lib/tax-profiles.ts";
 import * as companyTax from "../lib/company-tax.ts";
 import * as documents from "../lib/documents.ts";
+import * as structure from "../lib/document-structure.ts";
 
 export const source = readFileSync(new URL("../components/workspace.tsx", import.meta.url), "utf8");
 const require = createRequire(import.meta.url);
@@ -42,8 +43,12 @@ export function harness(locale = "it", states: Record<number, unknown> = {}, api
     }, useRef: (current: unknown) => stateful ? refs[index++] ??= {current} : {current}, useEffect: (effect: () => unknown, deps: any[]) => {if (!stateful) {effects.push(effect); return;} const slot = index++; if (!dependencies[slot] || deps.some((value, i) => !Object.is(value, dependencies[slot][i]))) {dependencies[slot] = deps; effects.push(effect);}}, useMemo: (fn: () => unknown) => fn(), useCallback: (fn: unknown) => fn};
     if (name === "next-intl") return {useLocale: () => locale, useTranslations: (namespace: string) => createTranslator({locale, messages, namespace})};
     if (name === "@/lib/model") return model;
+    if (name === "@/lib/locales") return require('../lib/locales.ts');
     if (name === "@/lib/documents") return documents;
     if (name === "@/components/document-workspace") return {DocumentWorkspace: function DocumentWorkspace() {return null;}};
+    if (name === "@/lib/document-structure") return structure;
+    if (name === "@/components/document-structure-workspace") return {DocumentTypePicker: () => null, DocumentStructureWorkspace: () => null,
+      useDocumentTypeCatalog: () => ({})};
     if (name === "@/lib/pricing") return {...pricing, resetPricing: (key: string) => pricing.resetPricing(key, sessionStorage)};
     if (name === "@/lib/pricing-items") return {resetPricingItems: (key: string) => resetPricingItems(key, sessionStorage as Storage)};
     if (name === "@/components/pricing-workspace") return {PricingWorkspace: function PricingWorkspace() {return null;}};
@@ -74,6 +79,7 @@ export function harness(locale = "it", states: Record<number, unknown> = {}, api
       return child.exports;
     }
     if (name === "@/lib/api") return {api: async (path: string, _method?: string, body?: unknown) => {apiCalls.push(path); apiPayloads.push(body); return typeof apiResult === "function" ? apiResult(path, _method, body) : apiResult}, ApiError: class extends Error {}, refreshCsrf: async () => {}};
+    if (name === "@/components/business-partner-search") return {BusinessPartnerSearch: function BusinessPartnerSearch() {return null;}, ...require('../lib/business-partner-search.ts')};
     if (name === "@/components/business-partner-companies" || name === "@/components/company-business-partners" || name === "@/components/role-company-access" || name === "@/components/business-partner-numbering" || name === "@/components/business-partner-workspace" || name === "@/components/profile-dialog" || name === "@/components/permission-tree" || name === "@/components/purchasing-coverage-editor" || name === "@/components/address-autocomplete" || name === "@/components/site-country-select") {
       const child = {exports: {}};
       const childSource = readFileSync(new URL(`../components/${name.split("/").at(-1)}.tsx`, import.meta.url), "utf8");

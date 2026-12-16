@@ -166,6 +166,8 @@ class PricingAssignmentsHttp(foundation.PricingHttp):
         self.fixture.sql(f"""
             INSERT INTO masterdata.business_partner(id,tenant_id,kind,status,code,legal_name)
             VALUES('{partner}','{self.tenant_id}','ORGANIZATION','ACTIVE','P4-BP','Cliente Fase 4');
+            INSERT INTO masterdata.business_partner_tax_identifier(tenant_id,business_partner_id,country_code,identifier_type,value,normalized_value)
+            VALUES('{self.tenant_id}','{partner}','IT','VAT','12345678903','12345678903');
             INSERT INTO masterdata.company_business_partner(id,tenant_id,company_id,business_partner_id)
             VALUES('{link}','{self.tenant_id}','{self.company['id']}','{partner}');
             INSERT INTO masterdata.company_business_partner_role(tenant_id,company_business_partner_id,role_code)
@@ -182,6 +184,9 @@ class PricingAssignmentsHttp(foundation.PricingHttp):
             filtered = self.req(route, businessPartnerId=partner)
             self.assertEqual({r['context_kind'] for r in filtered['items']}, {'DIRECT','COMPANY'})
             self.assertEqual(self.req(route, businessPartnerId=partner, direction='PURCHASE')['total'], 0)
+            matched = self.req(route, search='it 123.456-78903')
+            self.assertEqual(matched['total'], 1)
+            self.assertEqual(matched['items'][0]['business_partner_id'], partner)
         self.req(self.policies, 'POST', self.values('WRONG-DIRECTION', True, direction='PURCHASE', business_partner_id=partner), 409)
 
     def test_assignment_input_and_csrf_refusals(self):

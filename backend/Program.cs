@@ -19,7 +19,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
-var builder = WebApplication.CreateBuilder(args.Length > 0 && args[0] is "bootstrap" or "self-test" or "self-test-documents" or "self-test-documents-db" or "self-test-pricing" or "self-test-tax" or "self-test-tax-classification" or "self-test-company-tax" or "self-test-tax-determination" or "self-test-tax-calculation" or "self-test-site-addresses" or "import-geography" or "self-test-geography" ? [] : args);
+var builder = WebApplication.CreateBuilder(args.Length > 0 && args[0] is "bootstrap" or "self-test" or "self-test-documents" or "self-test-documents-db" or "self-test-document-structure" or "self-test-document-structure-db" or "self-test-pricing" or "self-test-tax" or "self-test-tax-classification" or "self-test-company-tax" or "self-test-tax-determination" or "self-test-tax-calculation" or "self-test-site-addresses" or "import-geography" or "self-test-geography" ? [] : args);
 builder.WebHost.ConfigureKestrel(k => { k.Limits.MaxRequestBodySize=65536; k.Limits.RequestHeadersTimeout=TimeSpan.FromSeconds(15); });
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
@@ -55,6 +55,8 @@ if (args.Length > 0 && args[0] == "self-test-geography") { GeographySelfTests.Ru
 if (args.Length > 0 && args[0] == "self-test-bp-phase2") { await BusinessPartnerPhase2Tests.Run(builder.Configuration.GetConnectionString("Database")!); return; }
 if (args.Length > 0 && args[0] == "self-test") { SelfTests.Run(app.Services); return; }
 if (args.Length > 0 && args[0] == "self-test-documents") { DocumentFoundationSelfTests.Run(); return; }
+if (args.Length > 0 && args[0] == "self-test-document-structure") { DocumentStructureSelfTests.Run(); return; }
+if (args.Length > 0 && args[0] == "self-test-document-structure-db") { await DocumentStructureSelfTests.RunDatabase(app.Services); return; }
 if (args.Length > 0 && args[0] == "self-test-documents-db") { await DocumentFoundationSelfTests.RunDatabase(app.Services); return; }
 if (args.Length > 0 && args[0] == "self-test-pricing") { await Enginia360.Verification.PricingManagement.PricingSelfTests.Run(app.Services); return; }
 if (args.Length > 0 && args[0] == "self-test-tax") { Enginia360.Verification.TaxManagement.TaxSelfTests.Run(); return; }

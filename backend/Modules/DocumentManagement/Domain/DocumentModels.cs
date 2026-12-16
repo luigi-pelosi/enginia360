@@ -11,7 +11,7 @@ public sealed record DocumentType(Guid Id, string Code, CommercialContextType Co
     DocumentNumberingMode NumberingMode, string NumberingNamespace, bool IsActive);
 
 internal sealed record CompanyDocumentSettings(Guid Id, Guid? DefaultSeriesId, DocumentNumberingTrigger? NumberingTrigger,
-    bool AllowManualNumbering, bool InternalRegistrationEnabled, bool IsActive);
+    bool AllowManualNumbering, bool InternalRegistrationEnabled, bool IsActive, string? Customization);
 
 internal sealed record CommercialDocumentSettings(Guid? DefaultSeriesId, bool IsActive);
 

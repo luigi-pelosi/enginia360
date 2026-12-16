@@ -29,3 +29,24 @@ test('document simulation is navigable only with its finite simulate grant, not 
   }
   assert.equal(can({...session, isSuperAdmin: true, tenantId: null}, 'document-series', 'allocate'), false);
 });
+
+test('operational Documents requires its own preview grant, independently of Foundation settings', () => {
+  const h = harness();
+  for (const [permissions, operational, foundation] of [
+    [['document-structure.preview'], true, false],
+    [['document-types.read'], false, true],
+    [['document-structure.read'], false, false],
+  ] as const) {
+    const operator = {...session, permissions: [...permissions]};
+    for (const route of ['sales', 'purchases', 'sales-documents', 'purchase-documents'])
+      assert.equal(h.components.canOpenResource(operator, route), operational, route);
+    assert.equal(h.components.canOpenResource(operator, 'document-structure'), false);
+    assert.equal(h.components.canOpenResource(operator, 'documents'), foundation);
+    assert.equal(can(operator, 'document-structure', 'create'), false);
+  }
+  assert.deepEqual(navigationPath('sales-documents'), ['sales', 'sales-documents']);
+  assert.deepEqual(navigationPath('purchase-documents'), ['purchases', 'purchase-documents']);
+  const tree = groupPermissions([{id: 'p', code: 'document-structure.preview'}]);
+  assert.equal(tree[0].key, 'commercial');
+  assert.deepEqual(tree[0].resources.flatMap(permissionRows).map(row => row.code), ['document-structure.preview']);
+});

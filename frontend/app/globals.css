@@ -2,6 +2,20 @@
 @import "tw-animate-css";
 @custom-variant dark (&:is(.dark *));
 
+/* Mostra subito i dettagli quando entra una riga in più; gli altri dati scorrono nel pannello. */
+[data-document-partner-widget] { max-width: 24rem; }
+[data-partner-widget-compact] { display: flex; }
+[data-partner-widget-full] { display: none; }
+
+@media (min-width: 64rem) {
+  [data-structure-widgets] { container: document-widgets / size; }
+  @container document-widgets (min-width: 28rem) and (min-height: 5rem) {
+    [data-document-partner-widget] { max-width: 32rem; }
+    [data-partner-widget-compact] { display: none; }
+    [data-partner-widget-full] { display: grid; }
+  }
+}
+
 :is([data-payments-workspace], [role="dialog"]:has(#pm-code), [data-payment-term-dialog]) div:not(.space-y-2) > label:has(+ [data-slot="select-trigger"]) {
   display: flex;
   margin-bottom: 0.5rem;
@@ -119,6 +133,13 @@
 }
 @layer base {
   * { @apply border-border outline-ring/50; }
+  /* Nasconde il cursore senza cambiare lo spazio riservato o il contenitore di scroll. */
+  * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+  [data-native-scrolling] { scrollbar-color: var(--color-border) transparent; }
+  @media (forced-colors: active) {
+    * { scrollbar-color: auto; }
+    [data-slot="scroll-area-thumb"] { background-color: CanvasText; }
+  }
   body { @apply bg-background text-foreground font-sans; }
 }
 @layer components {

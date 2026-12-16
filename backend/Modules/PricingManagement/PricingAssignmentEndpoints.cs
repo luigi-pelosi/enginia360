@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Enginia360.Infrastructure.Persistence;
+using Enginia360.Modules.BusinessPartners;
 using Enginia360.Modules.Identity;
 using Enginia360.Shared.Validation;
 
@@ -76,14 +77,17 @@ internal static class PricingAssignmentEndpoints
 
     private static async Task<IResult> Options(HttpContext ctx, AppDb db, PricingAssignmentFamily family)
     {
-        var query = Query(ctx,"companyId","direction","kind","action","search","page","pageSize");
+        var kind = Value(ctx,"kind") ?? "";
+        var scope = kind == "partners" ? BusinessPartnerSearch.Scope.Identity : BusinessPartnerSearch.Scope.None;
+        var query = Query(ctx,["companyId","direction","kind","action","search","page","pageSize",..BusinessPartnerSearch.Fields(scope)]);
         var action = Value(ctx,"action");
         if (action is not ("create" or "update")) throw PricingConditionInput.Invalid("action");
         var access = await Access(ctx,db,family,action);
         var company = QueryId(ctx,"companyId") ?? throw PricingConditionInput.Invalid("companyId");
         access.Require(company,family.Permission(action));
         var direction = PricingInput.Choice<PriceListDirection>(Value(ctx,"direction") ?? "", "direction").ToString();
-        return Results.Ok(await new PricingAssignmentStore(db,access,family).Options(Value(ctx,"kind") ?? "",company,direction,query));
+        var advanced = BusinessPartnerSearch.Parse(ctx.Request.Query,scope,"pricing_invalid_field");
+        return Results.Ok(await new PricingAssignmentStore(db,access,family).Options(kind,company,direction,query,advanced));
     }
 
     private static async Task<IResult> Get(HttpContext ctx, AppDb db, PricingAssignmentFamily family, Guid id)

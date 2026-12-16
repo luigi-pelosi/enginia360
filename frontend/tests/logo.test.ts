@@ -23,6 +23,6 @@ test('shared brand renders the supplied logo with an accessible name', () => {
 
 test('sidebar logo fills the available panel width without changing login sizing', () => {
   const source = read('components/workspace.tsx').toString();
-  assert.match(source, /<SidebarHeader[^>]*><Brand className="h-auto w-full object-contain"/);
+  assert.match(source, /<SidebarHeader[^>]*>\s*<Brand className="h-auto w-full object-contain group-data-\[collapsible=icon\]:hidden"/);
   assert.match(source, /className = "h-7 w-auto max-w-full object-contain object-left"/);
 });

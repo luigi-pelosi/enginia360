@@ -22,6 +22,7 @@ import {AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, Al
 import {SiteCountrySelect} from "@/components/site-country-select";
 import {BusinessPartnerCompanies, companyPartnerReadable} from "@/components/business-partner-companies";
 import {CompanyBusinessPartners} from "@/components/company-business-partners";
+import {BusinessPartnerSearch, partnerSearchParams, type PartnerSearchOptions} from "@/components/business-partner-search";
 
 import type {TaxProfileDraft} from '@/lib/tax-profiles';
 const TaxProfiles=lazy(()=>import('@/components/tax-profiles').then(module=>({default:module.TaxProfiles})));
@@ -62,6 +63,7 @@ export function clearBusinessPartnerRecoveries(session: Session) {
   } catch { /* Storage can be unavailable. */ }
 }
 type Result = {items: Row[]; total: number; page: number; pageSize: number};
+const partnerDisplayName = (row: Row) => String(row.legal_name || [row.first_name, row.last_name].filter(Boolean).join(" ") || row.code);
 export function BusinessPartnerWorkspace({session, scope, onError, heading, tenantId}: Props) {
   const t = useTranslations("businessPartners"), a = useTranslations("app");
   const readable = can(session, "business-partners", "read");
@@ -100,6 +102,11 @@ export function BusinessPartnerWorkspace({session, scope, onError, heading, tena
       .finally(() => {if (alive) setLoading(false);});
     return () => {alive = false; controller.abort();};
   }, [session, scope, page, query, revision, onError, readable, activeCompanyView, status, restoredKey, key]);
+  const loadAdvanced = useCallback<PartnerSearchOptions<Row>["load"]>(({criteria, page, pageSize, signal}) => {
+    const params = new URLSearchParams({...partnerSearchParams(criteria), status, page: String(page), pageSize: String(pageSize)});
+    return api<Result>(scope(`/data/business-partners?${params}`), "GET", undefined, {signal});
+  }, [scope, status]);
+  const openPartner = (id: string) => {setSaved(false); setEditor({id});};
   if (editor) {
     const content = <BusinessPartnerEditor {...{session, scope, onError, tenantId}} id={editor.id} onClose={() => setEditor(null)} onSaved={() => {setEditor(null); setSaved(true); setRevision(v => v + 1);}} />;
     return heading ? <div className="space-y-4"><div className="page-heading">{heading}</div>{content}</div> : content;
@@ -109,14 +116,16 @@ export function BusinessPartnerWorkspace({session, scope, onError, heading, tena
     {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
     {saved && <p role="status" className="success">{a("saved")}</p>}
     {companyPartnerReadable(session) && <div className="flex flex-wrap gap-2"><Button type="button" variant={!companyView ? "default" : "outline"} data-action="partner-identity-view" aria-pressed={!companyView} onClick={() => setCompanyView(false)}>{t("identity")}</Button><Button type="button" variant={companyView ? "default" : "outline"} data-action="partner-company-view" aria-pressed={companyView} onClick={() => setCompanyView(true)}>{t("byCompany")}</Button></div>}
-    {companyView && companyPartnerReadable(session) && <CompanyBusinessPartners {...{session, scope, onError}} recoveryKey={key} onOpenPartner={id => {setSaved(false); setEditor({id});}} />}
+    {companyView && companyPartnerReadable(session) && <CompanyBusinessPartners {...{session, scope, onError}} recoveryKey={key} onOpenPartner={openPartner} />}
     {readable && !activeCompanyView && <Card className="gap-0 overflow-hidden py-0">
-      <div className="table-toolbar"><Input aria-label={t("search")} placeholder={t("search")} value={search} onChange={e => setSearch(e.target.value)} />
+      <div className="table-toolbar"><div className="flex min-w-0 flex-1 items-center gap-1"><Input aria-label={t("search")} placeholder={t("search")} value={search} onChange={e => setSearch(e.target.value)} />
+        <BusinessPartnerSearch load={loadAdvanced} profile="geography" scope={scope} disabled={restoredKey !== key} getId={row => row.id} getLabel={row => [row.code, partnerDisplayName(row)].filter(Boolean).join(" · ")} onSelect={row => openPartner(row.id)} />
+      </div>
         <div className="flex shrink-0 items-center gap-2"><Label htmlFor="bp-list-status">{t("status")}</Label><Select value={status} onValueChange={value => {if (listStatuses.includes(value)) {setStatus(value); setPage(1);}}}><SelectTrigger id="bp-list-status"><SelectValue /></SelectTrigger><SelectContent>{listStatuses.map(value => <SelectItem key={value} value={value}>{value === "ALL" ? statusLabels("allStatuses") : t(value)}</SelectItem>)}</SelectContent></Select></div>
         <span className="shrink-0 text-sm">{result.total} {a("records", {count: result.total})}</span><Button variant="ghost" size="icon" aria-label={a("refresh")} disabled={loading} onClick={() => setRevision(v => v + 1)}><RefreshCw size={16} /></Button></div>
       <div className="table-scroll" aria-busy={loading}><Table><TableHeader><TableRow>{["code", "displayName", "kind", "status"].map(key => <TableHead key={key} kind={key === "status" ? "status" : "text"}>{t(key)}</TableHead>)}<TableHead kind="actions" className={actionColumnClassName}>{a("actions")}</TableHead></TableRow></TableHeader>
         <TableBody>{!result.items.length ? <TableRow><TableCell colSpan={5}><p className="table-empty" role="status">{loading ? a("loading") : a("empty")}</p></TableCell></TableRow> : result.items.map(row => {
-          const name = String(row.legal_name || [row.first_name, row.last_name].filter(Boolean).join(" ") || row.code);
+          const name = partnerDisplayName(row);
           return <TableRow key={row.id}><TableCell kind="text">{String(row.code ?? "—")}</TableCell><TableCell kind="text" className="min-w-48 whitespace-normal font-medium">{name}</TableCell><TableCell kind="text">{t(String(row.kind))}</TableCell><TableCell kind="status"><Badge variant="secondary">{t(String(row.status))}</Badge></TableCell><TableCell kind="actions" className={actionColumnClassName}><Button variant="ghost" size="icon" aria-label={`${can(session, "business-partners", "update") ? a("edit") : a("details")} ${name}`} onClick={() => {setSaved(false); setEditor({id: row.id});}}><Pencil size={16} /></Button></TableCell></TableRow>;
         })}</TableBody></Table></div>
       <div className="pagination"><span>{a("page")} {page} {a("of")} {Math.max(1, Math.ceil(result.total / 25))}</span><div><Button variant="outline" disabled={loading || page <= 1} onClick={() => setPage(v => v - 1)}>{a("previous")}</Button><Button variant="outline" disabled={loading || page * 25 >= result.total} onClick={() => setPage(v => v + 1)}>{a("next")}</Button></div></div>

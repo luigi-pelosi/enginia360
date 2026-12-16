@@ -90,6 +90,7 @@ internal sealed class DocumentAdminStore(AppDb db, Guid tenant)
         var value when value.EndsWith("_id", StringComparison.Ordinal) => "::uuid",
         "valid_from" or "valid_to" => "::date",
         "numbering_trigger" => "::text",
+        "customization" => "::jsonb",
         _ => ""
     });
 

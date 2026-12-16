@@ -1111,5 +1111,7 @@ CREATE UNIQUE INDEX catalog_unit_base_unique ON masterdata.catalog_unit_of_measu
 \ir taxmanagement.sql
 \ir pricing.sql
 \ir document_foundation.sql
+\ir document_structure.sql
+\ir document_company_customization.sql
 
 COMMIT;

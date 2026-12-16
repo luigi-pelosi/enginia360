@@ -69,6 +69,7 @@ function ui({section = pricing.pricingLists as pricing.PricingSection, permissio
     if (name === '@/lib/catalog') return catalog;
     if (name === '@/lib/catalog-items') return catalogItems;
     if (name === './pricing-policy-controls' || name === '@/components/pricing-policy-controls') return controls.exports;
+    if (name === '@/lib/business-partner-search') return require('../lib/business-partner-search.ts');
     if (name === '@/components/audit-change-details') return primitives;
     if (name === '@/components/pricing-items') return {PricingItems: function PricingItems() {return null;}};
     if ((child || conditionMode) && name === '@/components/ui/publish-on-save') return {PublishOnSave: function PublishOnSave() {return null;}};
@@ -121,6 +122,32 @@ const assignmentPermissions = ['read', 'create', 'publish', 'close'].map(action 
 const assignmentCompany = {id: 'c1', name: 'Trading', permissions: assignmentPermissions};
 const assignmentDialog = (h: ReturnType<typeof ui>) => h.get(node => node.type?.name === 'EditorDialog');
 const assignmentConfirmation = (h: ReturnType<typeof ui>) => h.get(node => node.type?.name === 'PublishOnSave' && node.props.open);
+
+test('assignment partner search is advanced only on the scoped partner picker and keeps optional selection', async () => {
+  const permissions = [...assignmentPermissions, 'pricing.policy_assignments.update'];
+  for (const action of ['create', 'update'] as const) {
+    const values = assignment.assignmentValues(policyAssignment);
+    const editor = {action, values, ...(action === 'update' ? {base: policyAssignment} : {})};
+    const storage = new Map([[assignmentKey, JSON.stringify({filters: assignment.assignmentFilters, editor})]]);
+    const h = ui({assignmentResource: assignment.policyAssignments, storage, permissions, locale: 'en', handle: ({path}) => {
+      if (path.includes('/companies?')) return [{...assignmentCompany, permissions}];
+      if (path.startsWith(`${assignmentPath}?`)) return result([]);
+      if (path.startsWith(`${assignmentPath}/a1?`)) return policyAssignment;
+    }});
+    await h.settle();
+    const form = h.renderControl(h.get(node => node.type?.name === 'AssignmentForm'));
+    const picker = find(form, node => node.type?.name === 'RemoteChoice' && node.props.path.includes('kind=partners'));
+    assert.ok(picker && !picker.props.disabled);
+    assert.equal(picker.props.path, assignment.assignmentOptions(assignment.policyAssignments, 'c1', 'SALE', 'partners', action));
+    assert.equal(picker.props.advancedPartnerSearch, true);
+    assert.equal(picker.props.required, undefined);
+    const partner = {id: 'p1', code: 'BP-1', name: 'Selected partner'};
+    picker.props.onChange(partner);
+    assert.deepEqual(JSON.parse(storage.get(assignmentKey)!).editor.values.partner, partner);
+    assert.ok(h.calls.every(call => call.method === 'GET'));
+    h.unmount();
+  }
+});
 
 test('assignment Save asks for a decision before writing and cancellation retains the draft', async () => {
   const draft = JSON.stringify({filters: assignment.assignmentFilters, editor: {action: 'create', values: assignment.assignmentValues(policyAssignment)}});

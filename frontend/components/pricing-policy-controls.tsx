@@ -9,6 +9,7 @@ import {Label} from '@/components/ui/label';
 import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from '@/components/ui/select';
 import {ServerSearch} from '@/components/ui/server-search';
 import {api, ApiError} from '@/lib/api';
+import {partnerSearchParams, type PartnerSearchOptions} from '@/lib/business-partner-search';
 import {commercialCodeMaxLength} from '@/lib/catalog-items';
 import {readPricing, savePricing, type Page} from '@/lib/pricing';
 import {parameters, referenceLabel, type Reference} from '@/lib/pricing-policy';
@@ -114,12 +115,15 @@ export function Choice({label, value, options, onChange, required, disabled}: {l
   const id = useId();
   return <div className="grid min-w-0 gap-1.5"><Label htmlFor={id} required={required}>{label}</Label><Select value={value} onValueChange={onChange} required={required} disabled={disabled}><SelectTrigger id={id} className="w-full"><SelectValue placeholder="—"/></SelectTrigger><SelectContent>{options.map(option => <SelectItem key={option.id} value={option.id}>{option.label}</SelectItem>)}</SelectContent></Select></div>;
 }
-export function RemoteChoice({label, path, scope, value, selectedLabel, onChange, disabled, required, isDisabled}: {label: string; path: string; scope: Scope; value?: string | null; selectedLabel?: string; onChange: (row: Reference | null) => void; disabled?: boolean; required?: boolean; isDisabled?: (row: Reference) => boolean}) {
+export function RemoteChoice({label, path, scope, value, selectedLabel, onChange, disabled, required, isDisabled, advancedPartnerSearch}: {label: string; path: string; scope: Scope; value?: string | null; selectedLabel?: string; onChange: (row: Reference | null) => void; disabled?: boolean; required?: boolean; isDisabled?: (row: Reference) => boolean; advancedPartnerSearch?: boolean}) {
   const t = useTranslations('pricingPolicy'), a = useTranslations('app'), id = useId();
   const [query, setQuery] = useState({search: '', page: 1});
-  const load = useCallback(({search, page, pageSize, signal}: {search: string; page: number; pageSize: number; signal: AbortSignal}) => api<Page<Reference>>(scope(`${path}${path.includes('?') ? '&' : '?'}${parameters({search, page, pageSize})}`), 'GET', undefined, {signal}), [path, scope]);
+  const loadPage = useCallback((filters: Record<string, string | number>, signal: AbortSignal) => api<Page<Reference>>(scope(`${path}${path.includes('?') ? '&' : '?'}${parameters(filters)}`), 'GET', undefined, {signal}), [path, scope]);
+  const load = useCallback(({search, page, pageSize, signal}: {search: string; page: number; pageSize: number; signal: AbortSignal}) => loadPage({search, page, pageSize}, signal), [loadPage]);
+  const loadAdvanced = useCallback<PartnerSearchOptions<Reference>['load']>(({criteria, page, pageSize, signal}) => loadPage({...partnerSearchParams(criteria), page, pageSize}, signal), [loadPage]);
   return <ServerSearch id={id} label={label} disabled={disabled} labels={{placeholder: a('search'), loading: a('loading'), empty: a('empty'), error: t('lookupError'), retry: a('refresh'), previous: a('previous'), next: a('next'), page: a('page'), of: a('of')}}
     {...query} value={value ?? undefined} selectedLabel={selectedLabel || t('selectedReference')} clearLabel={t('clear')} onClear={required || disabled ? undefined : () => onChange(null)}
+    advanced={advancedPartnerSearch && !disabled ? {profile: 'identity', load: loadAdvanced} : undefined}
     load={load} getId={row => row.id} getLabel={referenceLabel} required={required} isDisabled={isDisabled} onSearchChange={search => setQuery({search, page: 1})} onPageChange={page => setQuery(q => ({...q, page}))} onSelect={row => {onChange(row); setQuery({search: '', page: 1});}}/>;
 }
 export function CommercialCodeChoice({label, path, scope, value, onChange, readOnly}: {label: string; path?: string; scope: Scope; value: string; onChange: (value: string) => void; readOnly: boolean}) {

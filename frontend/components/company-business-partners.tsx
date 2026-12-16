@@ -1,5 +1,5 @@
 "use client";
-import {useEffect, useState} from "react";
+import {useCallback, useEffect, useState} from "react";
 import {useTranslations} from "next-intl";
 import {Eye, RefreshCw} from "lucide-react";
 import {api} from "@/lib/api";
@@ -14,6 +14,7 @@ import {Badge} from "@/components/ui/badge";
 import {Alert, AlertDescription} from "@/components/ui/alert";
 import {Table, TableBody, TableCell, TableHead, TableHeader, TableRow} from "@/components/ui/table";
 import {companyPartnerReadable, companyPartnerActionsClass, type CompanyOption, type CompanyPartner, type CompanyPartnerProps} from "@/components/business-partner-companies";
+import {BusinessPartnerSearch, partnerSearchParams, type PartnerSearchOptions} from "@/components/business-partner-search";
 type Result = {items: CompanyPartner[]; total: number; page: number; pageSize: number};
 export function CompanyBusinessPartners({session, scope, onError, onOpenPartner, recoveryKey}: CompanyPartnerProps & {onOpenPartner: (id: string) => void; recoveryKey?: string | null}) {
   const t = useTranslations("partnerCompanies"), a = useTranslations("app"), bp = useTranslations("businessPartners");
@@ -50,19 +51,26 @@ export function CompanyBusinessPartners({session, scope, onError, onOpenPartner,
     return () => {alive = false; controller.abort();};
   }, [readable, session, scope, onError, revision]);
   const selectedReadable = readable && (!companyId || options.some(company => company.id === companyId && company.permissions.includes("read")));
+  const endpoint = companyId ? `/companies/${encodeURIComponent(companyId)}/business-partners` : "/business-partner-companies";
   useEffect(() => {
     if (restoredKey !== (recoveryKey ?? null) || !selectedReadable || optionsLoading || optionsError) {setResult({items: [], total: 0, page, pageSize: 25}); return;}
     let alive = true; const controller = new AbortController(); setLoading(true); setError(""); setResult({items: [], total: 0, page, pageSize: 25});
-    const endpoint = companyId ? `/companies/${encodeURIComponent(companyId)}/business-partners` : "/business-partner-companies";
     api<Result>(scope(`${endpoint}?role=${role}&usableOnly=${usableOnly}&search=${encodeURIComponent(search)}&page=${page}&pageSize=25&status=${status}`), "GET", undefined, {signal: controller.signal})
       .then(data => {if (alive) {setResult(data); if (!data.items.length && page > 1) setPage(Math.max(1, Math.ceil(data.total / 25)));}})
       .catch(e => {if (alive) setError(onError(e));}).finally(() => {if (alive) setLoading(false);});
     return () => {alive = false; controller.abort();};
-  }, [selectedReadable, companyId, role, usableOnly, search, page, revision, optionsLoading, optionsError, scope, onError, status, restoredKey, recoveryKey]);
+  }, [selectedReadable, endpoint, role, usableOnly, search, page, revision, optionsLoading, optionsError, scope, onError, status, restoredKey, recoveryKey]);
+  const loadAdvanced = useCallback<PartnerSearchOptions<CompanyPartner>["load"]>(({criteria, page, pageSize, signal}) => {
+    const params = new URLSearchParams({...partnerSearchParams(criteria), status, role, usableOnly: String(usableOnly), page: String(page), pageSize: String(pageSize)});
+    return api<Result>(scope(`${endpoint}?${params}`), "GET", undefined, {signal});
+  }, [scope, endpoint, status, role, usableOnly]);
   if (!readable) return null;
   return <Card data-company-partners className="gap-0 overflow-hidden py-0">
     <FilterBar id="company-partner-filters" expanded={filtersExpanded} onExpandedChange={setFiltersExpanded} fields={[
-      {key: "search", minWidth: 224, grow: true, content: (<div className="space-y-2"><Label htmlFor="company-partner-search">{a("search")}</Label><Input id="company-partner-search" value={search} maxLength={200} onChange={event => {setSearch(event.target.value); setPage(1);}} /></div>)},
+      {key: "search", minWidth: 224, grow: true, content: (<div className="space-y-2"><Label htmlFor="company-partner-search">{a("search")}</Label><div className="flex min-w-0 items-center gap-1"><Input id="company-partner-search" value={search} maxLength={200} onChange={event => {setSearch(event.target.value); setPage(1);}} />
+        <BusinessPartnerSearch load={loadAdvanced} profile="geography" scope={scope} context={options.find(company => company.id === companyId)?.name} disabled={!selectedReadable || optionsLoading || !!optionsError || restoredKey !== (recoveryKey ?? null)}
+          getId={row => row.id} getLabel={row => [row.bp_code, row.bp_name, row.company_name].filter(Boolean).join(" · ")} onSelect={row => onOpenPartner(row.business_partner_id)} />
+      </div></div>)},
       {key: "status", minWidth: 175, content: (<div className="space-y-2"><Label htmlFor="company-partner-status">{t("relationshipStatus")}</Label><Select value={status} onValueChange={value => {if (statuses.includes(value)) {setStatus(value); setPage(1);}}}><SelectTrigger id="company-partner-status" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{statuses.map(value => <SelectItem key={value} value={value}>{value === "ALL" ? statusLabels("allStatuses") : t(value)}</SelectItem>)}</SelectContent></Select></div>)},
       {key: "company", minWidth: 200, content: (<div className="space-y-2"><Label htmlFor="company-partner-company">{t("company")}</Label><Select value={companyId || "all"} disabled={optionsLoading || Boolean(optionsError)} onValueChange={value => {if (!optionsLoading && (value === "all" || options.some(company => company.id === value && company.permissions.includes("read")))) {setCompanyId(value === "all" ? "" : value); setPage(1);}}}><SelectTrigger id="company-partner-company" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">{t("allCompanies")}</SelectItem>{options.map(company => <SelectItem key={company.id} value={company.id}>{company.name}{company.code ? ` · ${company.code}` : ""}{!company.is_enabled ? ` · ${a("disabled")}` : ""}</SelectItem>)}</SelectContent></Select></div>)},
       {key: "role", minWidth: 160, content: (<div className="space-y-2"><Label htmlFor="company-partner-role">{t("role")}</Label><Select value={role || "all"} onValueChange={value => {if (["all", "CUSTOMER", "SUPPLIER"].includes(value)) {setRole(value === "all" ? "" : value); setPage(1);}}}><SelectTrigger id="company-partner-role" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">{t("allRoles")}</SelectItem>{["CUSTOMER", "SUPPLIER"].map(value => <SelectItem key={value} value={value}>{t(value)}</SelectItem>)}</SelectContent></Select></div>)},

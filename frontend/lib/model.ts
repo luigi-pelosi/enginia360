@@ -30,7 +30,7 @@ export function siteAddress(row: Row, locale: string): string {
 }
 export const navigationSections = [
   {label: "masterData", keys: ["business-partners", "payments", "catalog"]},
-  {label: "commercial", keys: ["pricing"]},
+  {label: "commercial", keys: ["sales", "purchases", "pricing"]},
   {label: "organization", keys: ["tenants", "companies", "sites", "sales-organizations", "purchasing-organizations"]},
   {label: "warehouse", keys: ["warehouse-types", "warehouses", "warehouse-locations"]},
   {label: "administration", keys: ["settings", "users", "groups", "roles", "permissions"]},
@@ -96,6 +96,17 @@ export const documentRouteParents: Record<string, string> = {
   "document-simulation": "documents",
 };
 export const documentRoutes = Object.keys(documentRouteParents);
+export const documentAreas = {
+  sales: {route: "sales-documents"},
+  purchases: {route: "purchase-documents"},
+} as const;
+export type DocumentArea = keyof typeof documentAreas;
+const documentAreaKeys = Object.keys(documentAreas) as DocumentArea[];
+export const documentAreaRoutes: readonly string[] = documentAreaKeys.flatMap(area => [area, documentAreas[area].route]);
+export function isDocumentArea(key: string): key is DocumentArea {return Object.hasOwn(documentAreas, key);}
+export function documentAreaForRoute(route: string): DocumentArea | undefined {
+  return documentAreaKeys.find(area => documentAreas[area].route === route);
+}
 export const pricingAssignmentResources = ["pricing-price-list-assignments", "pricing-policy-assignments"] as const;
 export const pricingResources = ["pricing-price-lists", "pricing-policies", ...pricingAssignmentResources, "pricing-settings", "pricing-simulator"];
 export const pricingRoutes = ["pricing", "pricing-assignments", ...pricingResources];
@@ -125,6 +136,7 @@ export const routeParents: Record<string, string> = {
   ...taxRouteParents,
   ...catalogRouteParents,
   ...documentRouteParents,
+  ...Object.fromEntries(documentAreaKeys.map(area => [documentAreas[area].route, area])),
   "pricing-price-lists": "pricing",
   "pricing-settings": "pricing",
   "pricing-simulator": "pricing",
@@ -157,6 +169,10 @@ export function navigationPath(key: string): string[] {
   while (Object.hasOwn(routeParents, key)) {key = routeParents[key]; path.unshift(key);}
   return path;
 }
+function permissionDomain(key: string) {
+  // Le due rotte condividono un solo permesso: una sola voce nel catalogo.
+  return key === "document-structure" ? "commercial" : navigationSections.find(section => section.keys.includes(key))?.label;
+}
 export type PermissionBranch = {key: string; rows: Row[]; children: PermissionBranch[]};
 export type PermissionDomain = {key: string; resources: PermissionBranch[]};
 export function permissionRows(branch: PermissionBranch): Row[] {
@@ -185,7 +201,7 @@ export function groupPermissions(rows: Row[]): PermissionDomain[] {
     branches.set(key, branch);
     if (Object.hasOwn(routeParents, key)) add(routeParents[key]).children.push(branch);
     else {
-      const domain = navigationSections.find(section => section.keys.includes(key))?.label ?? "other";
+      const domain = permissionDomain(key) ?? "other";
       domains.find(entry => entry.key === domain)!.resources.push(branch);
     }
     return branch;
@@ -206,13 +222,14 @@ export function permissionLabel(row: Row, messages: PermissionMessages): string 
       !can({isSuperAdmin: true, tenantId: null, permissions: []}, resource, action)) return code;
   const label = resource === "pricing-calculation" ? `${action.replaceAll('.', '_')}_pricing_calculation` : resource === "pricing-simulator" ? `${action}_pricing` : resource === "pricing-price-versions" ? `${action}_price_version` : resource === "pricing-conditions" && ["publish", "close", "cancel"].includes(action) ? `${action}_condition` : resource.endsWith("-profiles") && resource.startsWith("tax-") && ["assign", "schedule"].includes(action)
     ? `${action}_profile` : resource.endsWith("-classifications") && action === "install_templates" ? "install_classification_templates" :
-      pricingAssignmentResources.some(key => key === resource) && ["publish", "close", "cancel"].includes(action) ? `${action}_assignment` : resource === "document-simulation" ? "simulate_document" : action;
+      pricingAssignmentResources.some(key => key === resource) && ["publish", "close", "cancel"].includes(action) ? `${action}_assignment` : resource === "document-simulation" ? "simulate_document" : resource === "document-structure" ? "preview_document_structure" : action;
   return `${messages.resources[resource]} · ${messages.permissionActions[label]}`;
 }
 export function permissionMatches(row: Row, query: string, messages: PermissionMessages[]): boolean {
   const resource = permissionParts(String(row.code ?? ""))[0];
   const path = navigationPath(resource);
-  const domain = navigationSections.find(section => section.keys.includes(path[0]))?.label ?? "otherPermissions";
+  const domain = permissionDomain(path[0]) ?? "otherPermissions";
+  if (resource === "document-structure") path.push(...documentAreaRoutes);
   return [String(row.code ?? ""), ...messages.flatMap((locale) => [permissionLabel(row, locale), locale.app?.[domain] ?? "", ...path.map(key =>
     key === "settings-master-data" ? locale.app?.masterData ?? "" : key === "settings-system" ? locale.app?.system ?? "" : locale.resources[key === "settings-business-partners" ? "business-partners" : key] ?? key)])]
     .some((value) => value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
@@ -249,6 +266,7 @@ export const resourceKeys = [
   ...Object.keys(pricingPermissions),
   ...taxResources,
   ...documentSections,
+  "document-structure",
   "tax-calculation",
   "tax-item-profiles",
   "tax-partner-profiles",
@@ -287,6 +305,7 @@ export function can(
   row?: Row | null,
 ) {
   if (!resourceKeys.includes(resource)) return false;
+  if (resource === "document-structure") return action === "preview" && (session.isSuperAdmin && session.tenantId === null || session.permissions.includes("document-structure.preview"));
   if (Object.hasOwn(documentPermissions, resource)) {
     const actions: readonly string[] = documentPermissions[resource as DocumentSection];
     return actions.includes(action) && (session.isSuperAdmin && session.tenantId === null || session.permissions.includes(`${resource}.${action}`));

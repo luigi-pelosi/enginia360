@@ -18,7 +18,7 @@ import time
 import unittest
 import uuid
 
-from tests.database.document_baseline import DOCUMENT_PERMISSION_CODES, pre_document_baseline
+from tests.database.document_baseline import DOCUMENT_PERMISSION_CODES, STRUCTURE_PERMISSION_CODE, pre_document_baseline
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRATCH = Path(os.environ.get('TMPDIR', '/root/.hermes/cache/scratch'))
@@ -34,6 +34,8 @@ INCLUDES = (
     r'\ir taxmanagement.sql',
     r'\ir pricing.sql',
     r'\ir document_foundation.sql',
+    r'\ir document_structure.sql',
+    r'\ir document_company_customization.sql',
 )
 _spec = importlib.util.spec_from_file_location('tax_baseline_sql_source', ROOT / 'database/sql_source.py')
 assert _spec is not None and _spec.loader is not None
@@ -239,7 +241,7 @@ class TaxBaselinePostgresTests(unittest.TestCase):
         self.sql(source, 'rollback', step='reinstall-after-rollback')
         self.assertEqual(dump_without_random_tokens(self.dump('rollback')), dump_without_random_tokens(self.dump('direct')))
 
-    def test_05_runtime_catalog_actual_csharp_initializer_exact_214(self):
+    def test_05_runtime_catalog_actual_csharp_initializer_exact_215(self):
         paths = [ROOT / 'backend/Modules/AccessControl/PermissionCatalog.cs', ROOT / 'backend/Api/Resources/Resources.cs',
                  ROOT / 'backend/Modules/Geography/CountryCodes.cs',
                  ROOT / 'backend/Modules/DocumentManagement/Presentation/DocumentPermissions.cs']
@@ -270,14 +272,14 @@ class TaxBaselinePostgresTests(unittest.TestCase):
         candidates = sorted(tokens | {a + '.' + b for a in tokens for b in tokens})
         values = ','.join("('" + code.replace("'", "''") + "')" for code in candidates)
         accepted = self.scalar('SELECT code FROM (VALUES ' + values + ') v(code) CROSS JOIN (VALUES(true)) b(is_system) WHERE ' + predicate + ' ORDER BY code;').splitlines()
-        self.assertEqual(len(accepted), 214)
+        self.assertEqual(len(accepted), 215)
         self.assertEqual(actual, accepted)
-        self.assertEqual([code for code in accepted if code.startswith('document-')], sorted(DOCUMENT_PERMISSION_CODES))
-        (self.evidence / 'permission-codes-214.json').write_text(json.dumps(actual, indent=2) + '\n')
+        self.assertEqual([code for code in accepted if code.startswith('document-')], sorted((*DOCUMENT_PERMISSION_CODES, STRUCTURE_PERMISSION_CODE)))
+        (self.evidence / 'permission-codes-215.json').write_text(json.dumps(actual, indent=2) + '\n')
         (self.evidence / 'runtime-source-hashes.json').write_text(json.dumps({str(path.relative_to(ROOT)): digest(path.read_text()) for path in paths}, indent=2) + '\n')
         tenant = str(uuid.uuid4())
         self.sql("BEGIN;INSERT INTO foundation.tenant(id,code,name) VALUES('" + tenant + "','baseline-permissions','Baseline');"
-            "INSERT INTO foundation.permission(tenant_id,code,name,is_system) SELECT '" + tenant + "',code,code,true FROM (VALUES " + values + ') v(code) CROSS JOIN (VALUES(true)) b(is_system) WHERE ' + predicate + ';ROLLBACK;', step='accept-214-no-grants')
+            "INSERT INTO foundation.permission(tenant_id,code,name,is_system) SELECT '" + tenant + "',code,code,true FROM (VALUES " + values + ') v(code) CROSS JOIN (VALUES(true)) b(is_system) WHERE ' + predicate + ';ROLLBACK;', step='accept-215-no-grants')
         for code in ('tax-calculation.delete', 'tax-rules.read.extra', 'companies.read.extra', 'pricing.price_lists.delete', 'pricing.settings.read.extra', 'document-types.update', 'document-series.read.extra', 'unapproved.read'):
             result = self.sql("BEGIN;INSERT INTO foundation.tenant(id,code,name) VALUES('" + tenant + "','baseline-negative','Baseline');"
                 "INSERT INTO foundation.permission(tenant_id,code,name,is_system) VALUES('" + tenant + "','" + code + "','Denied',true);COMMIT;", check=False, step='reject-unknown-system-code')

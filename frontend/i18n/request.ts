@@ -1,7 +1,8 @@
 import { getRequestConfig } from "next-intl/server";
 import { cookies } from "next/headers";
+import { resolveSystemLocale } from "../lib/locales";
 export default getRequestConfig(async () => {
-  const locale = (await cookies()).get("locale")?.value === "en" ? "en" : "it";
+  const locale = resolveSystemLocale((await cookies()).get("locale")?.value);
   return {
     locale,
     timeZone: "Europe/Rome",

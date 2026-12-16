@@ -7,8 +7,9 @@ import {clearCompanyTaxDrafts} from '../lib/company-tax.ts';
 import * as model from '../lib/model.ts';
 import {pricingKey, resetPricing} from '../lib/pricing.ts';
 import {resetPricingItems} from '../lib/pricing-items.ts';
+import {resetStructureArea, structureKey} from '../lib/document-structure.ts';
 
-function harness(active: string) {
+function harness(active: string, extraPermissions: string[] = []) {
   const source = readFileSync(new URL('../components/workspace.tsx', import.meta.url), 'utf8');
   const file = ts.createSourceFile('workspace.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let navigation: ts.FunctionDeclaration | undefined;
@@ -28,6 +29,8 @@ function harness(active: string) {
   const storage = {get length() {return saved.size;}, key: (i: number) => [...saved.keys()][i] ?? null, getItem: (key: string) => saved.get(key) ?? null, removeItem: (key: string) => {saved.delete(key);}};
   const context: Record<string, unknown> = {...model, clearCompanyTaxDrafts, sessionStorage: storage, pricingKey, resetPricing: (key: string) => resetPricing(key, storage), resetPricingItems: (key: string) => resetPricingItems(key, storage as Storage), module: {exports: null}, active, editor: {resource: {key: active}}, clearRecordRecovery: () => {}, clearProfileRecovery: () => {}, session: {id: 'user',isSuperAdmin:false,tenantId:'tenant',permissions:['companies.read','business-partner-numbering.read','pricing.determination.simulate']}, tenant: 'tenant', window: {location: {pathname: '/'}, history: {pushState: (_a: unknown, _b: unknown, url: string) => history.push(url)}}, resetBusinessPartnerRecovery: () => recoveries.push('reset'), resetBusinessPartnerNumberingRecovery: () => recoveries.push('numbering')};
   for (const key of Object.keys(state)) context[`set${key[0].toUpperCase()}${key.slice(1)}`] = (value: unknown) => {state[key] = typeof value === 'function' ? value(state[key]) : value;};
+  Object.assign(context,{resetStructureArea,documentTypeId:'',setDocumentTypeId:(value: string) => {state.documentTypeId = value;}});
+  (context.session as model.Session).permissions.push(...extraPermissions);
   runInNewContext(code, context);
   return {navigate: (context.module as {exports: (key: string) => void}).exports, state, history, recoveries, saved};
 }
@@ -42,7 +45,7 @@ test('menu navigation closes workspace dialogs and clears filters even on the cu
   assert.equal(h.state.search, '');
   assert.equal(h.state.query, '');
   assert.equal(h.state.page, 1);
-  assert.equal(h.state.listStatus, 'ACTIVE');
+  assert.equal(h.state.listStatus, 'ALL');
   assert.equal(h.state.error, '');
   assert.deepEqual(h.history, []);
 });
@@ -68,4 +71,15 @@ test('menu re-entry clears only the current user and tenant simulator draft', ()
     assert.equal(h.state.workspaceVersion, 1);
     assert.deepEqual([...h.saved.keys()], others);
   }
+});
+
+test('menu re-entry resets typed drafts only for the selected document area and tenant', () => {
+  const h = harness('sales-documents',['document-structure.preview']);
+  const own = [structureKey('user','tenant','sales'), structureKey('user','tenant','sales','order'), structureKey('user','tenant','sales','invoice')];
+  const others = [structureKey('user','other','sales','order'), structureKey('user','tenant','purchases','order')];
+  for (const key of [...own, ...others]) h.saved.set(key,'{}');
+  h.navigate('sales');
+  assert.equal(h.state.active,'sales');
+  assert.equal(h.state.workspaceVersion,1);
+  assert.deepEqual([...h.saved.keys()],others);
 });

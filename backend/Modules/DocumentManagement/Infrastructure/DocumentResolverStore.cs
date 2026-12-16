@@ -6,29 +6,37 @@ namespace Enginia360.Modules.DocumentManagement.Infrastructure;
 
 internal static class DocumentResolverStore
 {
-    internal static async Task<DocumentType?> FindType(AppDb db, Guid id)
+    // L'ordine di officina è accessibile da Vendite senza cambiare dominio documentale.
+    internal const string StructureAreaFilter = """
+        (@domain::text IS NULL OR domain = @domain
+          OR (@domain = 'SALES' AND domain = 'WORKSHOP' AND code = 'WORKSHOP_ORDER' AND commercial_context_type = 'SALES'))
+        """;
+
+    internal static async Task<DocumentType?> FindType(AppDb db, Guid id, DocumentDomain? domain = null)
     {
-        await using var cmd = await db.Command("""
+        await using var cmd = await db.Command($"""
             SELECT id, code, commercial_context_type::text, numbering_mode::text, numbering_namespace, is_active
-            FROM document.document_types WHERE id=@id
-            """, ("id", id));
+            FROM document.document_types WHERE id=@id AND {StructureAreaFilter}
+            """, ("id", id), ("domain", domain?.ToString()));
         await using var row = await cmd.ExecuteReaderAsync();
         return await row.ReadAsync() ? new(row.GetGuid(0), row.GetString(1),
             Enum.Parse<CommercialContextType>(row.GetString(2)), Enum.Parse<DocumentNumberingMode>(row.GetString(3)),
             row.GetString(4), row.GetBoolean(5)) : null;
     }
 
-    internal static async Task<CompanyDocumentSettings?> FindCompanySettings(AppDb db, DocumentContext context)
+    internal static async Task<CompanyDocumentSettings?> FindCompanySettings(AppDb db, DocumentContext context, bool includeCustomization)
     {
-        await using var cmd = await db.Command("""
-            SELECT id, default_series_id, numbering_trigger::text, allow_manual_numbering, internal_registration_enabled, is_active
-            FROM document.company_document_settings
+        var rules = includeCustomization ? DocumentCustomizationStore.ActiveRules + "::text" : "NULL::text";
+        await using var cmd = await db.Command($"""
+            SELECT id, default_series_id, numbering_trigger::text, allow_manual_numbering, internal_registration_enabled, is_active,
+                   {rules}
+            FROM document.company_document_settings d
             WHERE tenant_id=@t AND company_id=@c AND document_type_id=@type
             """, ("t", context.OrganizationId), ("c", context.CompanyId), ("type", context.DocumentTypeId));
         await using var row = await cmd.ExecuteReaderAsync();
         return await row.ReadAsync() ? new(row.GetGuid(0), row.IsDBNull(1) ? null : row.GetGuid(1),
             row.IsDBNull(2) ? null : Enum.Parse<DocumentNumberingTrigger>(row.GetString(2)),
-            row.GetBoolean(3), row.GetBoolean(4), row.GetBoolean(5)) : null;
+            row.GetBoolean(3), row.GetBoolean(4), row.GetBoolean(5), row.IsDBNull(6) ? null : row.GetString(6)) : null;
     }
 
     internal static async Task<CommercialDocumentSettings?> FindCommercialSettings(AppDb db, DocumentContext context, Guid companySettingId)
